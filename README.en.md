@@ -6,9 +6,12 @@ Gheychi Lite is an open-source SMS app for **Android 6.0 and newer**, based on G
 
 We rebuilt the inbox and the screens you use every day with Android's built-in controls. You can open a conversation, search, write a message, or check **Spam** in the lightweight interface. Tap **Full UI** when you need to schedule a text or change the spam settings.
 
-![Median time to see the inbox in testing. Rebuilt inbox 0.39 seconds. Earlier inbox 5.26 seconds.](docs/images/startup-comparison-en.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/startup-comparison-en.png">
+  <img src="docs/images/startup-comparison-en.gif" alt="Time to see your messages. Gheychi's original inbox took 5.26 seconds. Gheychi Lite's rebuilt inbox took 0.39 seconds.">
+</picture>
 
-We compared two development builds before `1.0.0` on one Galaxy J7 running Android 6.0.1. We stopped the app with ADB before each launch. The chart shows the median time to see the inbox over ten launches with the rebuilt inbox and five with the earlier one.
+We measured how long it took to see the inbox on one Galaxy J7 running Android 6.0.1, using two test builds from before `1.0.0`. The chart shows the median of five launches with the original Gheychi inbox and ten with the rebuilt inbox. We stopped the app with `ADB` before each launch. [Replay the comparison](docs/images/startup-comparison-en.gif?raw=true)
 
 ## Download and install
 
