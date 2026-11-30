@@ -8,10 +8,10 @@ We rebuilt the inbox and the screens you use every day with Android's built-in c
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/startup-comparison-en.png">
-  <img src="docs/images/startup-comparison-en.gif" alt="Time to see your messages. Gheychi's original inbox took 5.26 seconds. Gheychi Lite's rebuilt inbox took 0.39 seconds.">
+  <img src="docs/images/startup-comparison-en.gif" alt="Median time to open the inbox on the same phone. Gheychi took 5.26 seconds. Gheychi Lite took 0.39 seconds.">
 </picture>
 
-We measured how long it took to see the inbox on one Galaxy J7 running Android 6.0.1, using two test builds from before `1.0.0`. The chart shows the median of five launches with the original Gheychi inbox and ten with the rebuilt inbox. We stopped the app with `ADB` before each launch. [Replay the comparison](docs/images/startup-comparison-en.gif?raw=true)
+On one Galaxy J7 running Android 6.0.1, we timed five launches with Gheychi's original inbox and ten with Lite's rebuilt inbox. We stopped the app with `ADB` before each launch. The chart shows the median time for each test build from before `1.0.0`. [Replay animation](docs/images/startup-comparison-en.gif?raw=true)
 
 ## Download and install
 
