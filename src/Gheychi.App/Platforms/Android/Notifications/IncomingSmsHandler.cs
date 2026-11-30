@@ -11,7 +11,8 @@ namespace Gheychi.App.Platforms.Android.Notifications;
 /// <summary>Persists incoming SMS before classification, clipboard work, or notification queries.</summary>
 internal static class IncomingSmsHandler
 {
-    private static readonly TimeSpan SpamCheckBudget = TimeSpan.FromSeconds(2);
+    // A cold model took up to five seconds on the Android 6 test phone. Leave time for the rest of the broadcast.
+    private static readonly TimeSpan SpamCheckBudget = TimeSpan.FromSeconds(6);
 
     /// <param name="timestampMillis">The phone's wall clock when the delivery broadcast arrived.</param>
     /// <param name="sentMillis">When the sender's carrier says it was sent (the PDU timestamp).</param>
