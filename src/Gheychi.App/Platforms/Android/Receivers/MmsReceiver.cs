@@ -4,7 +4,7 @@ using Android.Content;
 namespace Gheychi.App.Platforms.Android.Receivers;
 
 [BroadcastReceiver(
-    Name = "com.evergreen.gheychiapp.MmsReceiver",
+    Name = "com.neuralstring.gheychilite.MmsReceiver",
     Permission = "android.permission.BROADCAST_WAP_PUSH",
     Exported = true)]
 [IntentFilter(

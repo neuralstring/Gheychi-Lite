@@ -1,6 +1,7 @@
 using Android.App;
 using Android.Content;
 using Android.Telephony;
+using Gheychi.App.Platforms.Android.Receivers;
 using Gheychi.Core.Services;
 
 namespace Gheychi.App.Platforms.Android.Services;
@@ -12,12 +13,13 @@ namespace Gheychi.App.Platforms.Android.Services;
 /// </summary>
 internal static class SmsSendTracker
 {
-    public const string ActionSmsSent = "com.evergreen.gheychiapp.SMS_SENT";
-    public const string ActionSmsDelivered = "com.evergreen.gheychiapp.SMS_DELIVERED";
-    public const string ExtraToken = "com.evergreen.gheychiapp.SMS_TOKEN";
-    public const string ExtraRowId = "com.evergreen.gheychiapp.SMS_ROW_ID";
-    public const string ExtraParts = "com.evergreen.gheychiapp.SMS_PARTS";
-    public const string ExtraPart = "com.evergreen.gheychiapp.SMS_PART";
+    public const string ActionSmsSent = "com.neuralstring.gheychilite.SMS_SENT";
+    public const string ActionSmsDelivered = "com.neuralstring.gheychilite.SMS_DELIVERED";
+    public const string ExtraToken = "com.neuralstring.gheychilite.SMS_TOKEN";
+    public const string ExtraRowId = "com.neuralstring.gheychilite.SMS_ROW_ID";
+    public const string ExtraParts = "com.neuralstring.gheychilite.SMS_PARTS";
+    public const string ExtraPart = "com.neuralstring.gheychilite.SMS_PART";
+    public const string ExtraAttempt = "com.neuralstring.gheychilite.SMS_ATTEMPT_MILLIS";
 
     /// <summary>Tag of the log lines that say why a part failed: <c>adb logcat -s Gheychi.Sms</c>.</summary>
     public const string LogTag = "Gheychi.Sms";
@@ -78,18 +80,18 @@ internal static class SmsSendTracker
         }
     }
 
-    private static PendingIntent? CreateDeliveryIntent(Context context, long rowId, int part, int parts)
+    private static PendingIntent? CreateDeliveryIntent(Context context, long rowId, long attemptMillis, int part, int parts)
     {
         if (rowId <= 0)
             return null;
 
         try
         {
-            var intent = new Intent(ActionSmsDelivered);
-            intent.SetPackage(context.PackageName);
+            var intent = new Intent(context, typeof(SmsDeliveredReceiver)).SetAction(ActionSmsDelivered);
             intent.PutExtra(ExtraRowId, rowId);
             intent.PutExtra(ExtraPart, part);
             intent.PutExtra(ExtraParts, parts);
+            intent.PutExtra(ExtraAttempt, attemptMillis);
             var requestCode = Interlocked.Increment(ref _requestCodeSeed);
             // Mutable: the platform adds the status report ("pdu", "format") to this intent.
             return PendingIntent.GetBroadcast(
@@ -104,16 +106,16 @@ internal static class SmsSendTracker
         }
     }
 
-    public static PendingIntent? CreateSentIntent(Context context, string token, long rowId, int part, int parts)
+    private static PendingIntent? CreateSentIntent(Context context, string token, long rowId, long attemptMillis, int part, int parts)
     {
         try
         {
-            var intent = new Intent(ActionSmsSent);
-            intent.SetPackage(context.PackageName);
+            var intent = new Intent(context, typeof(SmsSentReceiver)).SetAction(ActionSmsSent);
             intent.PutExtra(ExtraToken, token);
             intent.PutExtra(ExtraRowId, rowId);
             intent.PutExtra(ExtraPart, part);
             intent.PutExtra(ExtraParts, parts);
+            intent.PutExtra(ExtraAttempt, attemptMillis);
             var requestCode = Interlocked.Increment(ref _requestCodeSeed);
             // Mutable: the platform adds the radio's own cause ("errorCode") to this intent, which says why a part failed.
             return PendingIntent.GetBroadcast(
@@ -131,7 +133,7 @@ internal static class SmsSendTracker
 
     /// <summary>Completes when the radio has reported every part; false if any part failed or could not be queued.</summary>
     public static Task<bool> SendAsync(
-        SmsManager smsManager, string address, string text, IList<string>? parts, Context context, long rowId)
+        SmsManager smsManager, string address, string text, IList<string>? parts, Context context, long rowId, long attemptMillis)
     {
         var multipart = parts != null && parts.Count > 1;
         var token = Register(multipart ? parts!.Count : 1, out var pendingSend);
@@ -145,28 +147,28 @@ internal static class SmsSendTracker
                 var deliveryIntents = new List<PendingIntent?>(parts.Count);
                 for (var i = 0; i < parts.Count; i++)
                 {
-                    var sentIntent = CreateSentIntent(context, token, rowId, i, parts.Count);
+                    var sentIntent = CreateSentIntent(context, token, rowId, attemptMillis, i, parts.Count);
                     if (sentIntent == null)
                     {
                         Abandon(token);
                         return Task.FromResult(false);
                     }
                     sentIntents.Add(sentIntent);
-                    deliveryIntents.Add(CreateDeliveryIntent(context, rowId, i, parts.Count));
+                    deliveryIntents.Add(CreateDeliveryIntent(context, rowId, attemptMillis, i, parts.Count));
                 }
 
                 smsManager.SendMultipartTextMessage(address, null, parts, sentIntents, rowId > 0 && deliveryIntents.All(i => i is not null) ? deliveryIntents! : null);
             }
             else
             {
-                var sentIntent = CreateSentIntent(context, token, rowId, 0, 1);
+                var sentIntent = CreateSentIntent(context, token, rowId, attemptMillis, 0, 1);
                 if (sentIntent == null)
                 {
                     Abandon(token);
                     return Task.FromResult(false);
                 }
 
-                smsManager.SendTextMessage(address, null, text, sentIntent, CreateDeliveryIntent(context, rowId, 0, 1));
+                smsManager.SendTextMessage(address, null, text, sentIntent, CreateDeliveryIntent(context, rowId, attemptMillis, 0, 1));
             }
         }
         catch (Exception ex)
@@ -194,21 +196,19 @@ internal static class SmsSendTracker
         return token;
     }
 
-    /// <summary>Returns false when nothing in this process is waiting for the token (the app was restarted since the send).</summary>
-    public static bool CompletePart(string token, bool ok)
+    /// <summary>Completes the caller's task, if this process was also the one that handed the message to the radio.</summary>
+    public static void CompletePart(string token, int part, bool ok)
     {
         lock (PendingLock)
         {
             if (!Pending.TryGetValue(token, out var send))
-                return false;
+                return;
 
-            if (send.Tally.Record(ok))
+            if (send.Tally.Record(part, ok))
             {
                 Pending.Remove(token);
                 send.Tcs.TrySetResult(send.Tally.AllOk);
             }
-
-            return true;
         }
     }
 

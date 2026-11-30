@@ -15,7 +15,7 @@ public sealed class SpamMessageRepository : ISpamMessageRepository
         if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
             Directory.CreateDirectory(dir);
 
-        _db = new SQLiteAsyncConnection(databasePath, SQLiteOpenFlags.ReadWrite | SQLiteOpenFlags.Create | SQLiteOpenFlags.FullMutex);
+        _db = LocalDatabase.Connect(databasePath);
     }
 
     private async Task EnsureInitializedAsync()
@@ -48,6 +48,7 @@ public sealed class SpamMessageRepository : ISpamMessageRepository
                 Address = message.Address,
                 Body = message.Body,
                 TimestampMillis = new DateTimeOffset(message.Timestamp).ToUnixTimeMilliseconds(),
+                SentMillis = message.SentMillis,
                 SubId = message.SubId,
                 Score = message.Score,
                 ModelVersion = message.ModelVersion,
@@ -72,6 +73,7 @@ public sealed class SpamMessageRepository : ISpamMessageRepository
             await EnsureInitializedAsync();
             var entities = await _db.Table<SpamMessageEntity>()
                 .OrderByDescending(x => x.TimestampMillis)
+                .ThenByDescending(x => x.Id)
                 .ToListAsync();
 
             return entities.Select(MapToDomain).ToList();
@@ -81,6 +83,89 @@ public sealed class SpamMessageRepository : ISpamMessageRepository
             System.Diagnostics.Debug.WriteLine($"Reading spam failed: {ex}");
             return Array.Empty<SpamMessage>();
         }
+    }
+
+    private const string ActiveSpam = """
+        ((IFNULL(message.ScanId, 0) = 0 AND message.TimestampMillis >= ?)
+         OR EXISTS (SELECT 1 FROM SpamScan AS scan
+                    WHERE scan.Id = message.ScanId AND scan.AppliedAtMillis > 0 AND scan.AppliedAtMillis >= ?))
+        """;
+
+    public async Task<(int Unread, IReadOnlyList<SpamMessage> Messages)> GetSenderAsync(
+        IReadOnlyList<string> addresses, DateTime cutoff, bool includeMessages, long beforeTimestampMillis, long beforeId,
+        int limit)
+    {
+        await EnsureInitializedAsync();
+        var cutoffMillis = new DateTimeOffset(cutoff).ToUnixTimeMilliseconds();
+        var arguments = addresses.Cast<object>().Concat([cutoffMillis, cutoffMillis]).ToArray();
+        var placeholders = string.Join(",", addresses.Select(_ => "?"));
+        var from = $"FROM SpamMessage AS message WHERE message.Address COLLATE NOCASE IN ({placeholders}) AND {ActiveSpam}";
+        var unread = await _db.ExecuteScalarAsync<int>($"SELECT COUNT(*) {from} AND message.Unread = 1", arguments);
+        if (!includeMessages)
+            return (unread, []);
+
+        var query = $"""
+            SELECT * {from}
+            AND (message.TimestampMillis < ? OR (message.TimestampMillis = ? AND message.Id < ?))
+            ORDER BY message.TimestampMillis DESC, message.Id DESC LIMIT ?
+            """;
+        var rows = await _db.QueryAsync<SpamMessageEntity>(query,
+            [.. arguments, beforeTimestampMillis, beforeTimestampMillis, beforeId, limit]);
+        return (unread, rows.Select(MapToDomain).ToList());
+    }
+
+    public async Task<IReadOnlyList<string>> GetSenderAddressesAsync()
+    {
+        await EnsureInitializedAsync();
+        var rows = await _db.QueryAsync<SpamMessageEntity>("SELECT DISTINCT Address FROM SpamMessage");
+        return rows.Select(row => row.Address).ToList();
+    }
+
+    public async Task MarkReadAsync(IEnumerable<long> ids)
+    {
+        await EnsureInitializedAsync();
+        foreach (var chunk in ids.Distinct().Chunk(400))
+        {
+            var placeholders = string.Join(",", chunk.Select(_ => "?"));
+            await _db.ExecuteAsync($"UPDATE SpamMessage SET Unread = 0 WHERE Id IN ({placeholders})", chunk.Cast<object>().ToArray());
+        }
+    }
+
+    public async Task<IReadOnlyList<SpamMessage>> GetPageAsync(DateTime cutoff, long beforeTimestampMillis, long beforeId, int limit)
+    {
+        await EnsureInitializedAsync();
+        var cutoffMillis = new DateTimeOffset(cutoff).ToUnixTimeMilliseconds();
+        const string sql = """
+            SELECT * FROM SpamMessage AS message
+            WHERE (message.TimestampMillis < ? OR (message.TimestampMillis = ? AND message.Id < ?))
+              AND ((IFNULL(message.ScanId, 0) = 0 AND message.TimestampMillis >= ?)
+                OR EXISTS (
+                    SELECT 1 FROM SpamScan AS scan
+                    WHERE scan.Id = message.ScanId AND scan.AppliedAtMillis > 0 AND scan.AppliedAtMillis >= ?
+                ))
+            ORDER BY message.TimestampMillis DESC, message.Id DESC
+            LIMIT ?
+            """;
+        var rows = await _db.QueryAsync<SpamMessageEntity>(sql, beforeTimestampMillis, beforeTimestampMillis, beforeId,
+            cutoffMillis, cutoffMillis, limit);
+        return rows.Select(MapToDomain).ToList();
+    }
+
+    public async Task<SpamMessage?> GetByIdAsync(long id)
+    {
+        await EnsureInitializedAsync();
+        var row = await _db.FindAsync<SpamMessageEntity>(id);
+        return row is null ? null : MapToDomain(row);
+    }
+
+    public async Task<bool> HasIncomingAfterAsync(DateTime? seen)
+    {
+        await EnsureInitializedAsync();
+        const string incoming = "SELECT EXISTS(SELECT 1 FROM SpamMessage WHERE IFNULL(ScanId, 0) = 0";
+        return seen is { } time
+            ? await _db.ExecuteScalarAsync<int>(incoming + " AND TimestampMillis > ?)",
+                new DateTimeOffset(time).ToUnixTimeMilliseconds()) != 0
+            : await _db.ExecuteScalarAsync<int>(incoming + ")") != 0;
     }
 
     public async Task DeleteAsync(IEnumerable<long> ids)
@@ -157,5 +242,6 @@ public sealed class SpamMessageRepository : ISpamMessageRepository
             entity.ModelVersion,
             entity.Threshold,
             entity.ScanId,
-            entity.Unread);
+            entity.Unread,
+            entity.SentMillis);
 }

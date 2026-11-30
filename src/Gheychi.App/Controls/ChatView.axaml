@@ -157,10 +157,12 @@
                     </Panel>
 
                     <!-- A code that just arrived: one tap copies it. Only on new messages (see ChatViewModel). -->
-                    <Border Tag="copycode"
+                    <Button Click="OnCopyCodeClicked"
                             IsVisible="{Binding ShowCopyCode}"
+                            AutomationProperties.Name="{Binding CopyCodeText}"
                             Padding="12,7"
                             CornerRadius="16"
+                            BorderThickness="0"
                             Background="{theme:AccentBrush Role=Soft}"
                             HorizontalAlignment="Left">
                         <StackPanel Orientation="Horizontal" Spacing="6" IsHitTestVisible="False">
@@ -182,7 +184,7 @@
                                        Foreground="{theme:AccentBrush Role=Text}"
                                        VerticalAlignment="Center" />
                         </StackPanel>
-                    </Border>
+                    </Button>
 
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <TextBlock Text="{Binding Time}"
@@ -1604,6 +1606,6 @@
         </Grid>
 
         <!-- Open / call / copy for a tapped link or phone number -->
-        <c:LinkMenu x:Name="LinkPopup" />
+        <Panel x:Name="LinkPopupHost" />
     </Grid>
 </UserControl>

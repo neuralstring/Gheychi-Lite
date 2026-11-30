@@ -320,7 +320,7 @@
         </Grid>
         </Border>
 
-        <controls:SpamScanView x:Name="ScanView" Grid.RowSpan="4" />
-        <controls:SpamOverlay x:Name="Overlay" Grid.RowSpan="4" />
+        <Panel x:Name="ScanHost" Grid.RowSpan="4" />
+        <Panel x:Name="OverlayHost" Grid.RowSpan="4" />
     </Grid>
 </UserControl>

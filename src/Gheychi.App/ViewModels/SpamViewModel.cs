@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using Gheychi.App.Localization;
 using Gheychi.App.Platforms.Android.Receivers;
+using Gheychi.App.Services;
 using Gheychi.Core.Services;
 using Gheychi.Core.Spam;
 
@@ -107,6 +108,27 @@ public sealed class SpamViewModel : INotifyPropertyChanged
     }
 
     public SpamBatchItem? Batch(long scanId) => _batches.FirstOrDefault(b => b.ScanId == scanId);
+
+#if NATIVE_INBOX
+    internal async Task<bool> ActOnNativeItemAsync(SpamMessage message, bool restore, bool trust)
+    {
+        if (ProtectedSmsSender.Matches(message.Address))
+            return false;
+
+        var item = AllItems().FirstOrDefault(existing => existing.Id == message.Id)
+            ?? ToItem(message, DateTime.Now, CultureInfo.CurrentUICulture);
+        if (restore)
+        {
+            if (!await RestoreAsync(item, trust))
+                return false;
+        }
+        else
+        {
+            await DeleteAsync(item);
+        }
+        return await _repository.GetByIdAsync(item.Id) is null;
+    }
+#endif
 
     public bool IsTrusted(string address) => _trustedSenders.IsTrusted(address);
 
@@ -237,7 +259,8 @@ public sealed class SpamViewModel : INotifyPropertyChanged
         if (!_restoring.Add(message.Id))
             return false;
 
-        var threadId = await _smsService.RestoreIncomingAsync(message.Address, message.Body, message.Timestamp, message.SubId, read: !message.Unread);
+        var threadId = await _smsService.RestoreIncomingAsync(message.Address, message.Body, message.Timestamp,
+            message.SubId, read: !message.Unread, sentMillis: message.SentMillis);
         if (threadId <= 0)
         {
             _restoring.Remove(message.Id);

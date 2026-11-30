@@ -45,6 +45,9 @@ public partial class ChatView
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        if (_blocked is not null)
+            _blocked.Changed += OnBlockedSendersChanged;
+        Services.PreferencesThreadSettings.SnoozeChanged += OnSnoozeChanged;
         if (TopLevel.GetTopLevel(this)?.InputPane is { } pane && !ReferenceEquals(pane, _inputPane))
         {
             _inputPane = pane;
@@ -55,6 +58,10 @@ public partial class ChatView
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        if (_blocked is not null)
+            _blocked.Changed -= OnBlockedSendersChanged;
+        Services.PreferencesThreadSettings.SnoozeChanged -= OnSnoozeChanged;
+        DetachLiveUpdates();
         if (_inputPane is { } pane)
             pane.StateChanged -= OnInputPaneChanged;
         _inputPane = null;

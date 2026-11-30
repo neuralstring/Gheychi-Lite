@@ -9,6 +9,25 @@ using Gheychi.App.Platforms.Android.Notifications;
 
 namespace Gheychi.App;
 
+#if NATIVE_INBOX
+public static class AndroidApp
+{
+    private static bool _uiReady;
+
+    internal static void EnsureUi()
+    {
+        if (_uiReady)
+            return;
+
+        // Bind Avalonia's dispatcher on the Android main thread before any graphics warm-up workers run.
+        Avalonia.Threading.Dispatcher.UIThread.VerifyAccess();
+        WarmUpNativeGraphics();
+        CustomizeBuilder(AppBuilder.Configure<App>().UseAndroid()).SetupWithoutStarting();
+        Services.StartupTiming.Mark("avalonia.setup");
+        _ = Task.Run(WarmUpInboxServices);
+        _uiReady = true;
+    }
+#else
 [Application]
 public class AndroidApp : AvaloniaAndroidApplication<App>
 {
@@ -17,12 +36,13 @@ public class AndroidApp : AvaloniaAndroidApplication<App>
     {
     }
 
-    protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
+    protected override AppBuilder CustomizeAppBuilder(AppBuilder builder) =>
+        CustomizeBuilder(base.CustomizeAppBuilder(builder));
+#endif
+
+    private static AppBuilder CustomizeBuilder(AppBuilder builder)
     {
-        builder = Ui.TextLineFixes.Register(base.CustomizeAppBuilder(builder))
-            // The held first draw (MainActivity) keeps the main queue busy, so Avalonia's input marker cannot run; after
-            // the default 1 s its renders drop to input priority and a slow launch's first frame waits for the deadline.
-            .With(new Avalonia.Threading.DispatcherOptions { InputStarvationTimeout = TimeSpan.FromSeconds(3) });
+        builder = Ui.TextLineFixes.Register(builder);
 
         var fallbacks = new List<FontFallback>();
         if (AppFonts.PersianLetters is { } persian)
@@ -42,25 +62,28 @@ public class AndroidApp : AvaloniaAndroidApplication<App>
         return fallbacks.Count > 0 ? builder.With(new FontManagerOptions { FontFallbacks = fallbacks.ToArray() }) : builder;
     }
 
-    // The services are built here and not when the first screen is: a text that arrives while the app is closed
-    // starts only this process (a receiver), with no activity and so no Avalonia window.
+#if !NATIVE_INBOX
     public override void OnCreate()
     {
         Services.StartupTiming.Mark("app.oncreate");
         WarmUpNativeGraphics();
+        InitializeServices();
+        base.OnCreate();
+        Services.StartupTiming.Mark("avalonia.setup");
+        _ = Task.Run(WarmUpInboxServices);
+    }
+#endif
+
+    // The native inbox has its own process. These services are initialized in the managed process, including when
+    // Android starts it for an SMS receiver, without creating the full Avalonia interface.
+    internal static void InitializeServices()
+    {
         CultureService.ApplyCulture();
         ThemeState.Resolve();
         // The system's dialogs (delete confirms, pickers) and the launch window follow the app's theme choice, not the phone's.
         ThemeState.ApplyToSystem(Services.AppPreferences.Theme);
-        SQLitePCL.Batteries_V2.Init();
         IPlatformApplication.Current = new PlatformApplication(AppServices.Build());
         Services.StartupTiming.Mark("services");
-
-        base.OnCreate();
-        Services.StartupTiming.Mark("avalonia.setup");
-        // Not before base.OnCreate: the UI thread's dispatcher must exist before anything on a worker could touch one.
-        _ = Task.Run(WarmUpInboxServices);
-
         _ = ScheduleAlarmsAsync();
     }
 

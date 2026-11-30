@@ -1,6 +1,8 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:app="clr-namespace:Gheychi.App"
+             xmlns:c="clr-namespace:Gheychi.App.Controls"
+             xmlns:pages="clr-namespace:Gheychi.App.Pages"
              xmlns:vm="clr-namespace:Gheychi.App.ViewModels"
              xmlns:loc="clr-namespace:Gheychi.App.Localization"
              xmlns:theme="clr-namespace:Gheychi.App.Theming"
@@ -158,11 +160,8 @@
             </StackPanel>
 
             <Panel Grid.Row="1">
-                <Border CornerRadius="28,28,0,0"
-                        ClipToBounds="True"
-                        Background="{theme:ThemeBrush Light=#FFFFFF, Dark=#1E1F22}">
-                <Panel x:Name="ThreadsHost">
-                <ItemsControl x:Name="ThreadsList"
+                <Panel x:Name="ThreadsHost" Background="{theme:ThemeBrush Light=#FFFFFF, Dark=#1E1F22}">
+                <c:InboxList x:Name="ThreadsList"
                               Margin="0,10,0,0"
                               ItemsSource="{Binding Threads}"
                               Tapped="OnThreadsTapped"
@@ -175,6 +174,19 @@
                     <ItemsControl.Template>
                         <ControlTemplate>
                             <ScrollViewer x:Name="ThreadsScroll" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+                                <ScrollViewer.Template>
+                                    <ControlTemplate TargetType="ScrollViewer">
+                                        <ScrollContentPresenter Name="PART_ContentPresenter">
+                                            <ScrollContentPresenter.GestureRecognizers>
+                                                <ScrollGestureRecognizer CanVerticallyScroll="True"
+                                                    IsScrollInertiaEnabled="True"
+                                                    Offset="{Binding #PART_ContentPresenter.Offset}"
+                                                    Viewport="{Binding #PART_ContentPresenter.Viewport}"
+                                                    Extent="{Binding #PART_ContentPresenter.Extent}" />
+                                            </ScrollContentPresenter.GestureRecognizers>
+                                        </ScrollContentPresenter>
+                                    </ControlTemplate>
+                                </ScrollViewer.Template>
                                 <ItemsPresenter ItemsPanel="{TemplateBinding ItemsPanel}" />
                             </ScrollViewer>
                         </ControlTemplate>
@@ -186,46 +198,13 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:ThreadItem">
-                            <Grid Height="76"
-                                  ColumnDefinitions="Auto,*,Auto"
-                                  ColumnSpacing="15"
-                                  Background="{Binding RowBackgroundColor}">
-                                <Border Grid.Column="0"
-                                        Width="50"
-                                        Height="50"
-                                        Margin="15,0,0,0"
-                                        CornerRadius="25"
-                                        VerticalAlignment="Center"
-                                        IsHitTestVisible="False"
-                                        ui:AvatarPhoto.Address="{Binding PhotoAddress}"
-                                        ui:AvatarPhoto.Hidden="{Binding IsSelected}"
-                                        Background="{Binding AvatarBgColor}">
-                                    <Panel>
-                                        <ui:Icon IsVisible="{Binding ShowIcon}"
-                                                 Data="{Binding IconFile, Converter={x:Static ui:IconFileConverter.Instance}}"
-                                                 Width="27"
-                                                 Height="27"
-                                                 CenterGeometry="True"
-                                                 Foreground="{Binding AvatarTextColor}"
-                                                 HorizontalAlignment="Center"
-                                                 VerticalAlignment="Center" />
-                                        <ui:AvatarText Text="{Binding Initials}"
-                                                       IsVisible="{Binding ShowInitials}"
-                                                       Foreground="{Binding AvatarTextColor}"
-                                                       FontSize="21"
-                                                       FontFamily="{x:Static app:AppFonts.Bold}" />
-                                        <ui:Icon IsVisible="{Binding IsSelected}"
-                                                 Data="{StaticResource Icon.Check}"
-                                                 Width="25"
-                                                 Height="25"
-                                                 CenterGeometry="True"
-                                                 Foreground="{Binding SelectionCheckColor}"
-                                                 HorizontalAlignment="Center"
-                                                 VerticalAlignment="Center" />
-                                    </Panel>
-                                </Border>
-
-                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center" IsHitTestVisible="False">
+                            <Border Height="{x:Static pages:MessagesPage.RowHeight}"
+                                    Padding="16,0"
+                                    Background="{Binding RowBackgroundColor}">
+                                <Grid RowDefinitions="Auto,Auto"
+                                      ColumnDefinitions="*,Auto"
+                                      RowSpacing="3" ColumnSpacing="12"
+                                      VerticalAlignment="Center" IsHitTestVisible="False">
                                     <TextBlock Text="{Binding Name}"
                                                ui:TextDirection.KeepSide="True"
                                                Foreground="{Binding NameColor}"
@@ -233,51 +212,40 @@
                                                FontFamily="{Binding NameFont}"
                                                TextTrimming="CharacterEllipsis"
                                                MaxLines="1" />
-                                    <TextBlock Text="{Binding Preview}"
+                                    <TextBlock Grid.Column="1" Text="{Binding Time}"
+                                               FontSize="11.5"
+                                               Foreground="{Binding TimeColor}"
+                                               HorizontalAlignment="Right"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock Grid.Row="1" Text="{Binding Preview}"
                                                ui:TextDirection.KeepSide="True"
                                                Foreground="{Binding PreviewColor}"
-                                               FontFamily="{Binding PreviewFont}"
                                                FontSize="13.5"
                                                TextTrimming="CharacterEllipsis"
                                                MaxLines="1" />
-                                </StackPanel>
-
-                                <StackPanel Grid.Column="2" Spacing="6" Margin="0,0,17,0" VerticalAlignment="Center" HorizontalAlignment="Right" IsHitTestVisible="False">
-                                    <TextBlock Text="{Binding Time}"
-                                               FontSize="11.5"
-                                               FontFamily="{Binding PreviewFont}"
-                                               Foreground="{Binding TimeColor}"
-                                               HorizontalAlignment="Right" />
-                                    <StackPanel IsVisible="{Binding ShowBadgeRow}" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                                    <StackPanel Grid.Row="1" Grid.Column="1"
+                                                IsVisible="{Binding ShowBadgeRow}"
+                                                Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
                                         <ui:Icon IsVisible="{Binding IsMuted}"
                                                  Data="{StaticResource Icon.NotificationsOff}"
-                                                 Width="15"
-                                                 Height="15"
-                                                 Foreground="{Binding TimeColor}"
-                                                 VerticalAlignment="Center" />
+                                                 Width="15" Height="15"
+                                                 Foreground="{Binding TimeColor}" VerticalAlignment="Center" />
                                         <ui:Icon IsVisible="{Binding IsPinned}"
                                                  Data="{StaticResource Icon.Pin}"
-                                                 Width="15"
-                                                 Height="15"
-                                                 Foreground="{Binding TimeColor}"
-                                                 VerticalAlignment="Center" />
+                                                 Width="15" Height="15"
+                                                 Foreground="{Binding TimeColor}" VerticalAlignment="Center" />
                                         <Border IsVisible="{Binding IsUnread}"
-                                                Padding="8,2"
-                                                CornerRadius="11"
+                                                Padding="7,1" CornerRadius="10"
                                                 Background="{StaticResource PrimaryBrush}">
                                             <TextBlock Text="{Binding CountText}"
-                                                       FontSize="11.5"
-                                                       FontFamily="{x:Static app:AppFonts.Bold}"
-                                                       Foreground="White"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center" />
+                                                       FontSize="11.5" Foreground="White" />
                                         </Border>
                                     </StackPanel>
-                                </StackPanel>
-                            </Grid>
+                                </Grid>
+                            </Border>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                </c:InboxList>
                 <TextBlock IsVisible="{Binding IsFolderEmpty}"
                            Text="{loc:Translate Folder_Empty}"
                            Margin="32,0"
@@ -288,7 +256,6 @@
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center" />
                 </Panel>
-                </Border>
 
                 <Border Margin="0,0,24,24"
                         Width="58"

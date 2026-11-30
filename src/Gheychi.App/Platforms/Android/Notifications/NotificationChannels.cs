@@ -131,19 +131,16 @@ internal static class NotificationChannels
     /// <summary>Opens the system's notification settings for this number: sound, vibration, lights, importance.</summary>
     public static void OpenSettings(Context context, string address, string displayName)
     {
-        Intent intent;
-        if (OperatingSystem.IsAndroidVersionAtLeast(26))
+        if (!OperatingSystem.IsAndroidVersionAtLeast(26))
         {
-            Ensure(context);
-            var id = EnsureConversationChannel(context, address, displayName);
-            intent = new Intent(Settings.ActionChannelNotificationSettings);
-            intent.PutExtra(Settings.ExtraChannelId, id);
-        }
-        else
-        {
-            intent = new Intent(Settings.ActionAppNotificationSettings);
+            OpenAppSettings(context);
+            return;
         }
 
+        Ensure(context);
+        var id = EnsureConversationChannel(context, address, displayName);
+        var intent = new Intent(Settings.ActionChannelNotificationSettings);
+        intent.PutExtra(Settings.ExtraChannelId, id);
         intent.PutExtra(Settings.ExtraAppPackage, context.PackageName);
         intent.AddFlags(ActivityFlags.NewTask);
         context.StartActivity(intent);
@@ -152,13 +149,23 @@ internal static class NotificationChannels
     /// <summary>Opens the system's notification settings for the whole app.</summary>
     public static void OpenAppSettings(Context context)
     {
-        Ensure(context);
-        var intent = new Intent(Settings.ActionAppNotificationSettings);
-        intent.PutExtra(Settings.ExtraAppPackage, context.PackageName);
+        Intent intent;
+        if (OperatingSystem.IsAndroidVersionAtLeast(26))
+        {
+            Ensure(context);
+            intent = new Intent(Settings.ActionAppNotificationSettings);
+            intent.PutExtra(Settings.ExtraAppPackage, context.PackageName);
+        }
+        else
+        {
+            intent = new Intent(Settings.ActionApplicationDetailsSettings,
+                global::Android.Net.Uri.Parse($"package:{context.PackageName}"));
+        }
         intent.AddFlags(ActivityFlags.NewTask);
         context.StartActivity(intent);
     }
 
+    [System.Runtime.Versioning.SupportedOSPlatform("android26.0")]
     private static string EnsureConversationChannel(Context context, string address, string displayName)
     {
         var id = ConversationChannelId(address);

@@ -1,0 +1,53 @@
+--- a/src/Android/Avalonia.Android/ChoreographerTimer.cs
++++ b/src/Android/Avalonia.Android/ChoreographerTimer.cs
+@@ -15,6 +15,8 @@
+         private readonly TaskCompletionSource<IntPtr> _choreographer = new();
+         private readonly AutoResetEvent _event = new(false);
+         private readonly GCHandle _timerHandle;
++        private global::Android.Views.Choreographer? _legacyChoreographer;
++        private LegacyFrameCallback? _legacyFrameCallback;
+         private Action<TimeSpan>? _tick;
+         private bool _pendingCallback;
+         private long _lastTime;
+@@ -49,7 +51,14 @@
+         private void Loop()
+         {
+             Looper.Prepare();
+-            _choreographer.SetResult(AChoreographer_getInstance());
++            if (OperatingSystem.IsAndroidVersionAtLeast(24))
++                _choreographer.SetResult(AChoreographer_getInstance());
++            else
++            {
++                _legacyChoreographer = global::Android.Views.Choreographer.Instance!;
++                _legacyFrameCallback = new LegacyFrameCallback(this);
++                _choreographer.SetResult(IntPtr.Zero);
++            }
+             Looper.Loop();
+         }
+ 
+@@ -79,7 +88,11 @@
+ 
+                 _pendingCallback = true;
+                 
+-                PostFrameCallback(_choreographer.Task.Result, GCHandle.ToIntPtr(_timerHandle));
++                var choreographer = _choreographer.Task.Result;
++                if (_legacyChoreographer is { } legacy)
++                    legacy.PostFrameCallback(_legacyFrameCallback!);
++                else
++                    PostFrameCallback(choreographer, GCHandle.ToIntPtr(_timerHandle));
+             }
+         }
+ 
+@@ -92,6 +105,12 @@
+                 _lastTime = frameTimeNanos;
+                 _event.Set();
+             }
++        }
++
++        private sealed class LegacyFrameCallback(ChoreographerTimer timer) : global::Java.Lang.Object,
++            global::Android.Views.Choreographer.IFrameCallback
++        {
++            public void DoFrame(long frameTimeNanos) => timer.DoFrameCallback(frameTimeNanos, IntPtr.Zero);
+         }
+ 
+         private static unsafe void PostFrameCallback(IntPtr choreographer, IntPtr data)

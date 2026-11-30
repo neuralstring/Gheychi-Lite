@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <activity android:name="com.neuralstring.gheychilite.InboxActivity"
+                  android:process=":inbox"
+                  android:exported="false"
+                  android:launchMode="singleTop"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity-alias android:name="com.neuralstring.gheychilite.Launcher"
+                        android:targetActivity="com.neuralstring.gheychilite.InboxActivity"
+                        tools:replace="android:targetActivity" />
+        <activity-alias android:name="com.neuralstring.gheychilite.LauncherStock"
+                        android:targetActivity="com.neuralstring.gheychilite.InboxActivity"
+                        tools:replace="android:targetActivity" />
+    </application>
+</manifest>

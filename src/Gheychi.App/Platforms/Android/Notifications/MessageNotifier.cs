@@ -31,7 +31,7 @@ internal static class MessageNotifier
 
     /// <summary>Re-posts the conversation without alerting, e.g. to end an inline reply's progress spinner.</summary>
     public static void Refresh(Context context, long threadId, string address, int subId) =>
-        Post(context, threadId, address, subId, incoming: null, silent: false, onlyAlertOnce: true);
+        Post(context, threadId, address, subId, incoming: null, silent: true, onlyAlertOnce: true);
 
     /// <summary>Dismisses the conversation's notification. Talks to the notification service: call it off the UI thread.</summary>
     public static void Cancel(Context context, long threadId) => CancelMany(context, [threadId]);
@@ -41,8 +41,17 @@ internal static class MessageNotifier
     {
         try
         {
-            var active = ActiveConversationIds(context);
             var manager = NotificationManagerCompat.From(context);
+            if (manager is null)
+                return;
+            if (!OperatingSystem.IsAndroidVersionAtLeast(24))
+            {
+                foreach (var threadId in threadIds)
+                    manager.Cancel(NotificationIds.ForThread(threadId));
+                return;
+            }
+
+            var active = ActiveConversationIds(context);
             var cancelled = false;
             foreach (var threadId in threadIds)
             {
@@ -84,7 +93,7 @@ internal static class MessageNotifier
         Context context, long threadId, string address, int subId, UnreadMessage? incoming, bool silent, bool onlyAlertOnce)
     {
         var manager = NotificationManagerCompat.From(context);
-        if (!manager.AreNotificationsEnabled())
+        if (manager?.AreNotificationsEnabled() != true)
             return;
 
         var unread = ConversationReader.ReadUnread(context, threadId);
@@ -118,13 +127,16 @@ internal static class MessageNotifier
         builder.SetWhen(last.TimestampMillis);
         builder.SetShowWhen(true);
         builder.SetAutoCancel(true);
-        builder.SetGroup(NotificationIds.GroupKey);
+        // Android 6 displays only the summary of a group, so post individual alerts there.
+        var grouped = OperatingSystem.IsAndroidVersionAtLeast(24);
+        if (grouped)
+            builder.SetGroup(NotificationIds.GroupKey);
         builder.SetOnlyAlertOnce(onlyAlertOnce);
         builder.SetSilent(silent);
         builder.SetContentIntent(OpenIntent(context, threadId, address, name, subId));
         // A code that is still fresh is one tap from the clipboard, before the other actions.
-        if (FreshCode(last) is { } code)
-            builder.AddAction(BuildCopyCodeAction(context, threadId, address, subId, code));
+        if (last.Id > 0 && OtpDetector.IsFresh(last.TimestampMillis, DateTimeOffset.UtcNow) && TextLinker.FindOtp(last.Body) is { } code)
+            builder.AddAction(BuildCopyCodeAction(context, threadId, address, subId, last.Id, last.TimestampMillis, code));
         if (ThreadProfileActions.CanReply(address))
             builder.AddAction(BuildReplyAction(context, threadId, address, subId));
         builder.AddAction(BuildMarkReadAction(context, threadId, address, subId));
@@ -139,12 +151,14 @@ internal static class MessageNotifier
         if (notification is null)
             return;
 
-        var conversations = ActiveConversationIds(context);
-        conversations.Add(id);
-
         manager.Notify(id, notification);
-        if (conversations.Count >= MinConversationsForSummary)
-            manager.Notify(NotificationIds.SummaryId, BuildSummary(context, conversations.Count));
+        if (grouped)
+        {
+            var conversations = ActiveConversationIds(context);
+            conversations.Add(id);
+            if (conversations.Count >= MinConversationsForSummary)
+                manager.Notify(NotificationIds.SummaryId, BuildSummary(context, conversations.Count));
+        }
     }
 
     private static NotificationCompat.MessagingStyle BuildStyle(string name, string address, List<UnreadMessage> unread)
@@ -187,16 +201,14 @@ internal static class MessageNotifier
 
     private static PendingIntent? OpenAppIntent(Context context)
     {
-        var intent = new Intent(context, typeof(MainActivity));
-        intent.SetFlags(ActivityFlags.NewTask | ActivityFlags.ClearTop);
+        var intent = CreateNotificationIntent(context);
         return PendingIntent.GetActivity(
             context, NotificationIds.SummaryId, intent, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
     }
 
     internal static PendingIntent? OpenIntent(Context context, long threadId, string address, string name, int subId)
     {
-        var intent = new Intent(context, typeof(MainActivity));
-        intent.SetFlags(ActivityFlags.NewTask | ActivityFlags.ClearTop);
+        var intent = CreateNotificationIntent(context);
         intent.PutExtra(NotificationIds.ExtraThreadId, threadId);
         intent.PutExtra(NotificationIds.ExtraAddress, address);
         intent.PutExtra(NotificationIds.ExtraName, name);
@@ -208,16 +220,24 @@ internal static class MessageNotifier
             PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
     }
 
-    private static OtpCode? FreshCode(UnreadMessage message)
+    internal static Intent CreateNotificationIntent(Context context)
     {
-        var age = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - message.TimestampMillis;
-        return age <= OtpDetector.FreshFor.TotalMilliseconds ? TextLinker.FindOtp(message.Body) : null;
+#if NATIVE_INBOX
+        var intent = new Intent(NotificationIds.ActionOpenNotification);
+        intent.SetClassName(context.PackageName!, "com.neuralstring.gheychilite.InboxActivity");
+        intent.AddFlags(ActivityFlags.NewTask | ActivityFlags.ClearTop | ActivityFlags.SingleTop);
+        return intent;
+#else
+        return MainActivity.CreateLaunchIntent(context);
+#endif
     }
 
-    private static NotificationCompat.Action BuildCopyCodeAction(Context context, long threadId, string address, int subId, OtpCode code)
+    private static NotificationCompat.Action BuildCopyCodeAction(
+        Context context, long threadId, string address, int subId, long messageId, long timestampMillis, OtpCode code)
     {
         var intent = ActionIntent(context, NotificationActionReceiver.ActionCopyCode, threadId, address, subId);
-        intent.PutExtra(NotificationIds.ExtraCode, code.Code);
+        intent.PutExtra(NotificationIds.ExtraMessageId, messageId);
+        intent.PutExtra(NotificationIds.ExtraMessageTimestamp, timestampMillis);
         var pending = PendingIntent.GetBroadcast(
             context,
             NotificationIds.RequestCode(threadId, NotificationIds.PendingSlot.CopyCode),

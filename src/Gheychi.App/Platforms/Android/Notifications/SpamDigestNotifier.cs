@@ -14,7 +14,7 @@ namespace Gheychi.App.Platforms.Android.Notifications;
 /// </summary>
 internal static class SpamDigestNotifier
 {
-    public const string ActionRun = "com.evergreen.gheychiapp.SPAM_DIGEST";
+    public const string ActionRun = "com.neuralstring.gheychilite.SPAM_DIGEST";
 
     /// <summary>Puts the next run on the alarm clock, or takes it off when the summary or the spam filter is off.</summary>
     public static void Schedule(Context context)
@@ -104,7 +104,8 @@ internal static class SpamDigestNotifier
         builder.SetShowWhen(true);
         builder.SetAutoCancel(true);
         // Its own group, or Android would fold it into the conversations' summary.
-        builder.SetGroup(NotificationIds.SpamDigestGroupKey);
+        if (OperatingSystem.IsAndroidVersionAtLeast(24))
+            builder.SetGroup(NotificationIds.SpamDigestGroupKey);
         builder.SetContentIntent(OpenSpamTabIntent(context));
         builder.SetVisibility(NotificationCompat.VisibilityPrivate);
         builder.SetPublicVersion(new NotificationCompat.Builder(context, NotificationIds.ChannelSpamDigest)
@@ -126,8 +127,7 @@ internal static class SpamDigestNotifier
 
     private static PendingIntent? OpenSpamTabIntent(Context context)
     {
-        var intent = new Intent(context, typeof(MainActivity));
-        intent.SetFlags(ActivityFlags.NewTask | ActivityFlags.ClearTop);
+        var intent = MessageNotifier.CreateNotificationIntent(context);
         intent.PutExtra(NotificationIds.ExtraOpenSpamTab, true);
         return PendingIntent.GetActivity(context, NotificationIds.SpamDigestId, intent, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
     }

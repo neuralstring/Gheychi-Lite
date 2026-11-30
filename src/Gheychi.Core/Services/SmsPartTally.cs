@@ -7,7 +7,7 @@ namespace Gheychi.Core.Services;
 public sealed class SmsPartTally
 {
     private readonly int _expected;
-    private int _received;
+    private readonly HashSet<int> _received = [];
 
     public SmsPartTally(int parts) => _expected = Math.Max(1, parts);
 
@@ -15,12 +15,14 @@ public sealed class SmsPartTally
     public bool AllOk { get; private set; } = true;
 
     /// <summary>True when every part has been reported.</summary>
-    public bool IsComplete => _received >= _expected;
+    public bool IsComplete => _received.Count == _expected;
 
     /// <summary>Counts one part's result; true when that was the last one the message was waiting for.</summary>
-    public bool Record(bool ok)
+    public bool Record(int part, bool ok)
     {
-        _received++;
+        if (part < 0 || part >= _expected || !_received.Add(part))
+            return false;
+
         AllOk &= ok;
         return IsComplete;
     }

@@ -21,8 +21,11 @@ public static class OverlayAnimator
     private static readonly IEasing Decelerate = new CubicEaseOut();
     private static readonly IEasing Accelerate = new CubicEaseIn();
 
+    // The Android 6 renderer runs on older GPUs. Avoid compositing two full-screen pages during navigation.
+    private static readonly bool Animate = OperatingSystem.IsAndroidVersionAtLeast(24);
+
     /// <summary>Lets a layout change before an open (one frame) finish, so it is not part of the slide.</summary>
-    public static Task SettleAsync() => Task.Delay(16);
+    public static Task SettleAsync() => Animate ? Task.Delay(16) : Task.CompletedTask;
 
     public static Task SlideYAsync(Control overlay, double fromDip, double toDip, TimeSpan duration, bool decelerate) =>
         Run(overlay, new Vector3D(0, fromDip, 0), new Vector3D(0, toDip, 0), duration, decelerate);
@@ -42,7 +45,7 @@ public static class OverlayAnimator
 
     public static async Task FadeAsync(Control control, double from, double to, TimeSpan duration)
     {
-        if (ElementComposition.GetElementVisual(control) is not { } visual)
+        if (!Animate || ElementComposition.GetElementVisual(control) is not { } visual)
         {
             control.Opacity = to;
             return;
@@ -66,6 +69,12 @@ public static class OverlayAnimator
             return;
 
         visual.StopAnimation("Translation");
+        if (!Animate)
+        {
+            visual.Translation = to;
+            return;
+        }
+
         visual.Translation = from;
 
         var animation = visual.Compositor.CreateVector3DKeyFrameAnimation();

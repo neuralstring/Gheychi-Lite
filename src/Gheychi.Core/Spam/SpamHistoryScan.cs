@@ -6,7 +6,7 @@ namespace Gheychi.Core.Spam;
 /// <param name="Found">Messages so far that are spam by the user's threshold.</param>
 public readonly record struct SpamScanProgress(int Checked, int Total, int Found);
 
-/// <param name="Skipped">Messages never judged: contacts, trusted senders, reactions, ones the user kept before.</param>
+/// <param name="Skipped">Messages protected by the spam filter or previously kept by the user.</param>
 /// <param name="ModelFailed">No model could be loaded, so nothing was judged; not a clean result.</param>
 public sealed record SpamScanResult(
     IReadOnlyList<SpamScanCandidate> Candidates,

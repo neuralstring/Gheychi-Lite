@@ -39,8 +39,6 @@ public sealed class MessagesViewModel : INotifyPropertyChanged
 
     private const string ArchivedKey = "archived_threads_v1";
     private const int MaxIncrementalChanges = 40;
-    private const int PreloadCount = 8;
-    private bool _chatPreloadEnabled;
 
     private static string SnapshotPath => Path.Combine(FileSystem.AppDataDirectory, "threads_snapshot.json");
 
@@ -171,10 +169,14 @@ public sealed class MessagesViewModel : INotifyPropertyChanged
     // have been read since; taking them after a read would put back the preview and the unread state it just replaced.
     private List<ThreadItem> FolderItems(string folderId, IReadOnlyList<Folder> folders, bool fresh = false)
     {
-        var live = Threads.ToDictionary(t => t.ThreadId);
         var pinOrder = _pins?.GetOrder() ?? [];
         var pinned = pinOrder.ToHashSet();
-        var current = fresh ? _inboxAll.ToList() : _inboxAll.Select(t => live.GetValueOrDefault(t.ThreadId, t)).ToList();
+        var current = _inboxAll;
+        if (!fresh)
+        {
+            var live = Threads.ToDictionary(t => t.ThreadId);
+            current = _inboxAll.Select(t => live.GetValueOrDefault(t.ThreadId, t)).ToList();
+        }
         foreach (var t in current)
             t.IsPinned = pinned.Contains(t.ThreadId);
 
@@ -193,7 +195,7 @@ public sealed class MessagesViewModel : INotifyPropertyChanged
     private static ThreadFacts FactsOf(ThreadItem t) =>
         new(t.IsUnread, t.IsContact, t.IsSender, t.HasCode, t.HasFailed, t.HasDraft, t.IsPinned);
 
-    // Reading and unreading come in bursts (an inbox being built, a selection marked): one refresh at the end of them.
+    // Reading and unreading come in bursts when a selection is marked. Refresh the folder bar once.
     private void QueueFolderBarRefresh()
     {
         if (Interlocked.Exchange(ref _barRefreshQueued, 1) == 1)
@@ -209,20 +211,22 @@ public sealed class MessagesViewModel : INotifyPropertyChanged
     private void RefreshFolderBar()
     {
         var folders = _folders?.Folders ?? [];
+        var showBar = AppPreferences.ShowFolderBar;
+        var showCounts = AppPreferences.ShowFolderCounts;
         var unread = new Dictionary<string, int>();
-        if (folders.Count > 0)
+        if (showBar && showCounts && folders.Count > 0)
         {
             var live = Threads.ToDictionary(t => t.ThreadId);
-            var current = _inboxAll.Select(t => live.GetValueOrDefault(t.ThreadId, t)).ToList();
-            unread[Folder.AllId] = current.Count(t => t.IsUnread);
+            var unreadThreads = _inboxAll.Select(t => live.GetValueOrDefault(t.ThreadId, t)).Where(t => t.IsUnread).ToList();
+            unread[Folder.AllId] = unreadThreads.Count;
             foreach (var folder in folders)
             {
                 var members = folder.IsSmart ? new HashSet<long>() : _folders!.Members(folder.Id);
-                unread[folder.Id] = current.Count(t => t.IsUnread && FolderRules.Matches(folder, FactsOf(t), members.Contains(t.ThreadId)));
+                unread[folder.Id] = unreadThreads.Count(t => FolderRules.Matches(folder, FactsOf(t), members.Contains(t.ThreadId)));
             }
         }
 
-        FolderBar.Show(folders, _activeFolderId, unread, AppPreferences.ShowFolderCounts, AppPreferences.ShowFolderBar);
+        FolderBar.Show(folders, _activeFolderId, unread, showCounts, showBar);
     }
 
     /// <summary>Redraws the tabs after the settings that shape them changed.</summary>
@@ -646,28 +650,6 @@ public sealed class MessagesViewModel : INotifyPropertyChanged
         private set => SetField(ref _isLoading, value);
     }
 
-    public bool ChatPreloadEnabled => _chatPreloadEnabled;
-
-    /// <summary>Starts reading the newest chats ahead so opening them is instant; called once the screens are built.</summary>
-    public void EnableChatPreload()
-    {
-        _chatPreloadEnabled = true;
-        StartChatPreload();
-    }
-
-    /// <summary>The threads the list is showing, or about to show; the page sets it. Without it the newest ones are read.</summary>
-    public Func<List<ThreadItem>?>? PreloadTargets { get; set; }
-
-    /// <summary>Reads the first page of the threads on screen ahead; call on the UI thread.</summary>
-    public void StartChatPreload()
-    {
-        if (!_chatPreloadEnabled || Threads.Count == 0)
-            return;
-
-        var targets = PreloadTargets?.Invoke() ?? Threads.Take(PreloadCount).ToList();
-        ChatViewModel.PreloadVisibleThreads(targets, _smsService, _dateFormatter, Math.Max(PreloadCount, targets.Count));
-    }
-
     public bool HasPermission
     {
         get => _hasPermission;
@@ -765,16 +747,6 @@ public sealed class MessagesViewModel : INotifyPropertyChanged
 
             if (HasPermission)
                 _ = Task.Run(() => ThreadSnapshotStore.Save(SnapshotPath, rawThreads));
-
-            // Before the screens are warmed up the CPU belongs to them; EnableChatPreload starts this later.
-            if (_chatPreloadEnabled)
-            {
-                _ = Task.Run(async () =>
-                {
-                    await Task.Delay(800);
-                    MainThread.BeginInvokeOnMainThread(StartChatPreload);
-                });
-            }
         }
         finally
         {
@@ -824,22 +796,22 @@ public sealed class MessagesViewModel : INotifyPropertyChanged
         foreach (var t in rawThreads)
         {
             var isSender = PhoneNumberNormalizer.IsAlphanumeric(t.Address);
+            var phone = PhoneNumberNormalizer.FormatDisplay(t.Address);
             var name = !string.IsNullOrWhiteSpace(t.ContactName)
                 ? t.ContactName
                 : isSender
                     ? t.Address
-                    : PhoneNumberNormalizer.FormatDisplay(t.Address);
+                    : phone;
 
             var isArchived = archivedIds.Contains(t.ThreadId);
-            (isArchived ? archived : items).Add(new ThreadItem
+            (isArchived ? archived : items).Add(new ThreadItem(t.UnreadCount)
             {
                 ThreadId = t.ThreadId,
                 SubId = t.SubId,
                 Name = name,
-                Phone = PhoneNumberNormalizer.FormatDisplay(t.Address),
+                Phone = phone,
                 Initials = ThreadItem.GenerateInitials(name),
                 IconFile = ThreadItem.DetectIcon(name, t.Address),
-                Count = t.UnreadCount,
                 TotalCount = t.TotalCount,
                 Time = _dateFormatter.FormatThreadTime(t.Timestamp, now, culture),
                 Preview = t.HasDraft ? string.Format(draftPreview, t.Snippet) : t.Snippet,
@@ -847,7 +819,6 @@ public sealed class MessagesViewModel : INotifyPropertyChanged
                 Timestamp = t.Timestamp,
                 IsPinned = !isArchived && pinned.Contains(t.ThreadId),
                 IsMuted = MuteDialogs.IsMuted(_threadSettings, t.ThreadId),
-                IsUnread = t.UnreadCount > 0,
                 HasFailed = t.HasFailed,
                 // The thread reader fills ContactName with the sender id itself for alphanumeric senders, so the
                 // name alone does not make a contact: only a phone number with a saved name does.

@@ -40,8 +40,12 @@ internal static class AppStatus
     public static void Restart()
     {
         var context = Platform.AppContext;
-        // MainActivity itself, not the launcher intent: which launcher alias is enabled does not matter then.
+#if NATIVE_INBOX
+        var intent = new Intent().SetClassName(context, "com.neuralstring.gheychilite.InboxActivity");
+        intent.PutExtra("com.neuralstring.gheychilite.RESTART_FULL_UI", true);
+#else
         var intent = new Intent(context, typeof(MainActivity));
+#endif
         intent.AddFlags(ActivityFlags.NewTask | ActivityFlags.ClearTask);
         context.StartActivity(intent);
         Java.Lang.JavaSystem.Exit(0);

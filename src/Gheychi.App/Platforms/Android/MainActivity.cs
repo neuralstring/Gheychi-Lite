@@ -7,7 +7,6 @@ using Android.Speech;
 using Android.Views;
 using AndroidX.Core.View;
 using Avalonia.Android;
-using Gheychi.App.Gestures;
 using Gheychi.App.Platforms.Android.Notifications;
 
 namespace Gheychi.App;
@@ -15,25 +14,26 @@ namespace Gheychi.App;
 [Activity(
     // A fixed name, because the launcher aliases in AndroidManifest.xml point at it. The launcher entry itself is the
     // alias, so MainLauncher is off: otherwise both icons would show.
-    Name = "com.evergreen.gheychiapp.MainActivity",
-    Exported = true,
+    Name = "com.neuralstring.gheychilite.MainActivity",
+    Exported = false,
     Label = "@string/app_name",
+#if NATIVE_INBOX
+    Theme = "@style/Gheychi.Content",
+#else
     Theme = "@style/Gheychi.Splash",
-    // One instance for the whole app: another app's intent (a contact's message button, the share sheet) used to start
-    // a second one in its own task, and both then answered the request through the same static events.
+#endif
+#if NATIVE_INBOX
+    LaunchMode = LaunchMode.SingleTop,
+#else
     LaunchMode = LaunchMode.SingleTask,
+#endif
     WindowSoftInputMode = SoftInput.AdjustResize,
     ConfigurationChanges = ConfigChanges.ScreenSize | ConfigChanges.Orientation | ConfigChanges.UiMode | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.Density | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden | ConfigChanges.LayoutDirection)]
-[IntentFilter(
-    [Intent.ActionSendto, Intent.ActionView],
-    Categories = [Intent.CategoryDefault, Intent.CategoryBrowsable],
-    DataSchemes = ["sms", "smsto", "mms", "mmsto"])]
-// The share sheet: a text sent to a conversation.
-[IntentFilter(
-    [Intent.ActionSend],
-    Categories = [Intent.CategoryDefault],
-    DataMimeType = "text/plain")]
+#if NATIVE_INBOX
+public class MainActivity : AvaloniaActivity
+#else
 public class MainActivity : AvaloniaMainActivity
+#endif
 {
     public const int VoiceSearchRequestCode = 7301;
     public const int DefaultSmsRequestCode = 7302;
@@ -44,95 +44,191 @@ public class MainActivity : AvaloniaMainActivity
     /// <summary>Raised with the recognised text, or null when the user cancelled / nothing was heard.</summary>
     public static event Action<string?>? VoiceSearchCompleted;
 
-    // Once per process: the launch window let the first frame through, or stopped waiting for it. Work that is not on the
-    // first frame (the other tabs, the badges, the provider refresh) waits for this, not for a delay that could end
-    // in the middle of a slow launch's first render.
+    // Once per process: let background work begin after the first inbox frame or the startup deadline.
     private static readonly TaskCompletionSource FirstFrameShown = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public static Task FirstFrame => FirstFrameShown.Task;
 
+#if NATIVE_INBOX
+    private const string DestinationExtra = "com.neuralstring.gheychilite.INBOX_DESTINATION";
+    private const string InboxExtra = "return_to_native_inbox";
+    private string? _destination;
+    private bool _returnToInbox;
+    private Action? _onWindowFocused;
+
+    private Intent? ForwardedNotification(Intent? source)
+    {
+        if (source is null)
+            return null;
+        var spam = source.GetBooleanExtra(NotificationIds.ExtraOpenSpamTab, false);
+        var thread = source.GetLongExtra(NotificationIds.ExtraThreadId, 0);
+        if (!spam && thread <= 0)
+            return null;
+
+        // An alert posted before the upgrade may still target this activity.
+        var target = MessageNotifier.CreateNotificationIntent(this);
+        target.PutExtra(NotificationIds.ExtraOpenSpamTab, spam);
+        target.PutExtra(NotificationIds.ExtraThreadId, thread);
+        target.PutExtra(NotificationIds.ExtraAddress, source.GetStringExtra(NotificationIds.ExtraAddress));
+        target.PutExtra(NotificationIds.ExtraName, source.GetStringExtra(NotificationIds.ExtraName));
+        return target;
+    }
+
+    private void RecordDestination(Intent? intent)
+    {
+        _destination = intent?.GetStringExtra(DestinationExtra);
+        if (_destination is not null)
+        {
+            intent!.RemoveExtra(DestinationExtra);
+            _returnToInbox = _destination is "chat" or "search" or "recipient";
+            if (_destination == "recipient" && intent.GetStringExtra("com.neuralstring.gheychilite.ADDRESS") is { Length: > 0 } address)
+            {
+                var subId = intent.GetIntExtra("com.neuralstring.gheychilite.SUB_ID", 0);
+                intent.RemoveExtra("com.neuralstring.gheychilite.ADDRESS");
+                intent.RemoveExtra("com.neuralstring.gheychilite.SUB_ID");
+                ExternalSendRequests.Queue(new ExternalSendRequest(address, null, subId));
+            }
+        }
+    }
+
+    internal void AfterWindowFocus(Action action)
+    {
+        if (HasWindowFocus)
+            Window?.DecorView?.Post(action);
+        else
+            _onWindowFocused = action;
+    }
+
+    public override void OnWindowFocusChanged(bool hasFocus)
+    {
+        base.OnWindowFocusChanged(hasFocus);
+        if (hasFocus && _onWindowFocused is { } action)
+        {
+            _onWindowFocused = null;
+            Window?.DecorView?.Post(action);
+        }
+    }
+
+    internal bool ReturnToNativeInbox()
+    {
+        if (!_returnToInbox || IsTaskRoot)
+            return false;
+
+        // The original launcher activity is already below this one. Finishing only the temporary
+        // screen restores it with its list position and keeps a single activity for the fast inbox.
+        Finish();
+        if (!OperatingSystem.IsAndroidVersionAtLeast(34))
+            OverridePendingTransition(0, 0);
+        return true;
+    }
+
+    internal bool BackFromInbox() => ReturnToNativeInbox() || MoveTaskToBack(true);
+
+    protected override void OnSaveInstanceState(Bundle outState)
+    {
+        outState.PutBoolean(InboxExtra, _returnToInbox);
+        base.OnSaveInstanceState(outState);
+    }
+#endif
+
+    // Public SMS intents and notifications return to the one Gheychi task, even when another app opened them.
+    internal static Intent CreateLaunchIntent(Context context)
+    {
+        var intent = new Intent(context, typeof(MainActivity));
+        // The compose relay can temporarily sit above this activity. Clear the relay and deliver the
+        // request to the existing instance so its full or temporary inbox mode stays intact.
+        intent.AddFlags(ActivityFlags.NewTask | ActivityFlags.ClearTop | ActivityFlags.SingleTop);
+        return intent;
+    }
+
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         Services.StartupTiming.Mark("activity.oncreate");
-        // Nothing waits forever on a first frame that never comes (no window, or the app left during the launch).
-        _ = Task.Delay(FirstFrameWait * 2).ContinueWith(_ => FirstFrameShown.TrySetResult(), TaskScheduler.Default);
+#if NATIVE_INBOX
+        using (var notification = ForwardedNotification(Intent))
+        {
+            if (notification is not null)
+            {
+                AndroidApp.EnsureUi();
+                base.OnCreate(savedInstanceState);
+                StartActivity(notification);
+                Finish();
+                return;
+            }
+        }
+#endif
         // The first view is built during base.OnCreate, and has to know a notified chat is coming.
         ChatLaunchRequests.FromIntent(Intent);
         SpamTabRequests.FromIntent(Intent);
 #if SELF_UPDATE
         AboutScreenRequests.FromIntent(Intent);
 #endif
-        ExternalSendRequests.FromIntent(Intent);
-
         Platform.CurrentActivity = this;
+#if NATIVE_INBOX
+        _returnToInbox = savedInstanceState?.GetBoolean(InboxExtra) == true;
+        RecordDestination(Intent);
+        AndroidApp.EnsureUi();
+#endif
         base.OnCreate(savedInstanceState);
+#if NATIVE_INBOX
+        Content = new Ui.MainView(_destination);
+#endif
         // After MainView's constructor Avalonia still builds its view, attaches the tree and styles it, all in here.
         Services.StartupTiming.Mark("activity.created");
         Services.StartupTiming.MarkGc("activity.created");
         ApplySystemBarIcons();
-        HoldFirstDrawUntilRendered();
+        _ = TrackFirstFrameAsync();
     }
 
-    // The longest the launch window waits for the first frame: a slow start shows the splash longer, never a stuck one.
-    private static readonly TimeSpan FirstFrameWait = TimeSpan.FromMilliseconds(1500);
+    // The window can draw as soon as Android is ready. Bound the wait for background work if its surface goes away.
+    private static readonly TimeSpan FirstFrameWait = TimeSpan.FromSeconds(3);
 
-    /// <summary>
-    /// Avalonia draws into a SurfaceView, a hole through the window that is black until its first frame arrives.
-    /// Android takes the splash away as soon as the window itself has drawn, which came before that frame: a black
-    /// flash between the splash and the app. The window's first draw now waits until Avalonia has rendered.
-    /// </summary>
-    private void HoldFirstDrawUntilRendered()
+    private async Task TrackFirstFrameAsync()
     {
-        if (Window?.DecorView is not { } decor)
+        try
         {
-            FirstFrameShown.TrySetResult();
-            return;
+            if (Window?.DecorView is { } decor)
+            {
+                using var timeout = new CancellationTokenSource(FirstFrameWait);
+                // Android can lay out and display the window while Avalonia prepares the inbox surface.
+                if (await WaitForFirstFrameAsync(decor, timeout.Token) && ReferenceEquals(this, Platform.CurrentActivity))
+                    ReportFullyDrawn();
+            }
         }
-
-        var rendered = false;
-        var deadline = SystemClock.UptimeMillis() + (long)FirstFrameWait.TotalMilliseconds;
-        decor.ViewTreeObserver?.AddOnPreDrawListener(new FirstDrawGate(decor, () => rendered || SystemClock.UptimeMillis() > deadline));
-        _ = WaitForFirstFrameAsync(decor, deadline).ContinueWith(_ =>
+        catch (System.OperationCanceledException)
         {
-            rendered = true;
-            Services.StartupTiming.Mark("gate.open");
-            Services.StartupTiming.MarkGc("gate.open");
+        }
+        finally
+        {
+            if (ReferenceEquals(this, Platform.CurrentActivity))
+                UseAppBackground();
+
+            Services.StartupTiming.Mark("launch.finished");
+            Services.StartupTiming.MarkGc("launch.finished");
             Services.StartupTiming.Finish();
             FirstFrameShown.TrySetResult();
-        }, TaskScheduler.Default);
+        }
     }
 
-    private static async Task WaitForFirstFrameAsync(View root, long deadline)
+    private static async Task<bool> WaitForFirstFrameAsync(View root, CancellationToken cancellationToken)
     {
         // The surface is created on the window's first layout, before its first draw.
         SurfaceView? surface = null;
         while ((surface ??= FindSurfaceView(root))?.Holder?.Surface?.IsValid != true)
-        {
-            if (SystemClock.UptimeMillis() > deadline)
-                return;
-            await Task.Delay(16);
-        }
+            await Task.Delay(16, cancellationToken);
 
         Services.StartupTiming.Mark("surface.valid");
         if (Ui.MainView.Current is not { } view
             || Avalonia.Rendering.Composition.ElementComposition.GetElementVisual(view)?.Compositor is not { } compositor)
-            return;
+            return false;
 
-        // The first frame shown is the inbox as it was left, not an empty list that fills a moment later.
-        var left = deadline - SystemClock.UptimeMillis();
-        if (left > 0)
-            await Task.WhenAny(view.InboxPainted, Task.Delay(TimeSpan.FromMilliseconds(left)));
+        await view.InboxPainted.WaitAsync(cancellationToken);
         Services.StartupTiming.Mark("inbox.wait.done");
 
-        // A frame rendered before the surface existed went nowhere; the second batch from now is drawn on the surface.
-        // It is asked for once the first has reached the render thread, not after that frame and a trip back through
-        // the UI queue (which the held draw serves once per vsync): batches are applied at the start of a render tick,
-        // so the second still lands in a later tick than the first.
-        await compositor.RequestCompositionBatchCommitAsync().Processed;
-        Services.StartupTiming.Mark("frame1.processed");
-        // Nothing after this needs the UI thread.
-        await compositor.RequestCompositionBatchCommitAsync().Rendered.ConfigureAwait(false);
-        Services.StartupTiming.Mark("frame2.rendered");
+        // The surface becomes valid before its first buffer arrives.
+        await compositor.RequestCompositionBatchCommitAsync().Rendered.WaitAsync(cancellationToken);
+        Services.StartupTiming.Mark("inbox.rendered");
+        return true;
     }
 
     private static SurfaceView? FindSurfaceView(View view)
@@ -152,25 +248,12 @@ public class MainActivity : AvaloniaMainActivity
         return null;
     }
 
-    private sealed class FirstDrawGate(View root, Func<bool> canDraw) : Java.Lang.Object, ViewTreeObserver.IOnPreDrawListener
-    {
-        public bool OnPreDraw()
-        {
-            if (!canDraw())
-                return false;
-
-            if (root.ViewTreeObserver is { IsAlive: true } observer)
-                observer.RemoveOnPreDrawListener(this);
-            return true;
-        }
-    }
-
     /// <summary>
     /// Replaces the splash behind the app with the app's own background. The window shows through wherever the app has
     /// not drawn yet: the keyboard's place while it slides up was the splash's colour, a white flash.
     /// </summary>
-    public static void UseAppBackground() =>
-        Platform.CurrentActivity?.Window?.SetBackgroundDrawable(
+    private void UseAppBackground() =>
+        Window?.SetBackgroundDrawable(
             new Android.Graphics.Drawables.ColorDrawable(global::Android.Graphics.Color.ParseColor(ThemeState.IsDark ? "#121212" : "#F1F3F4")));
 
     // The bars are drawn over the app's own background, so their icons follow the theme in use.
@@ -187,12 +270,25 @@ public class MainActivity : AvaloniaMainActivity
     protected override void OnNewIntent(Intent? intent)
     {
         base.OnNewIntent(intent);
+#if NATIVE_INBOX
+        using (var notification = ForwardedNotification(intent))
+        {
+            if (notification is not null)
+            {
+                StartActivity(notification);
+                Finish();
+                return;
+            }
+        }
+#endif
         ChatLaunchRequests.FromIntent(intent);
         SpamTabRequests.FromIntent(intent);
 #if SELF_UPDATE
         AboutScreenRequests.FromIntent(intent);
 #endif
-        ExternalSendRequests.FromIntent(intent);
+#if NATIVE_INBOX
+        RecordDestination(intent);
+#endif
     }
 
     protected override void OnResume()
@@ -205,6 +301,14 @@ public class MainActivity : AvaloniaMainActivity
         ChatLaunchRequests.RaiseIfPending();
         SpamTabRequests.RaiseIfPending();
         ExternalSendRequests.RaiseIfPending();
+#if NATIVE_INBOX
+        if (_destination is { } destination)
+        {
+            _destination = null;
+            if (destination == "search" && Ui.MainView.Current is { } view)
+                _ = view.OpenInboxSearchAsync();
+        }
+#endif
         Resumed?.Invoke();
         Services.StartupTiming.Mark("activity.resumed");
     }
@@ -221,12 +325,6 @@ public class MainActivity : AvaloniaMainActivity
         if (ReferenceEquals(Platform.CurrentActivity, this))
             Platform.CurrentActivity = null;
         base.OnDestroy();
-    }
-
-    public override bool DispatchTouchEvent(MotionEvent? ev)
-    {
-        UserActivity.Touched();
-        return base.DispatchTouchEvent(ev);
     }
 
     public override void OnRequestPermissionsResult(int requestCode, string[] permissions, [GeneratedEnum] Permission[] grantResults)

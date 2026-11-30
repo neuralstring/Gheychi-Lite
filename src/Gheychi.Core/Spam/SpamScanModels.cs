@@ -1,7 +1,10 @@
 namespace Gheychi.Core.Spam;
 
 /// <summary>A received SMS as the history scan reads it from the phone's message store.</summary>
-public sealed record ReceivedSms(long Id, long ThreadId, string Address, string Body, long DateMillis, int SubId, bool Unread, bool FromContact);
+public sealed record ReceivedSms(long Id, long ThreadId, string Address, string Body, long DateMillis, int SubId, bool Unread, bool FromContact, long SentMillis = 0);
+
+/// <summary>Confirmed provider deletes and deletes whose outcomes could not be verified.</summary>
+public sealed record SpamRemovalResult(IReadOnlyList<long> Removed, IReadOnlyList<long> Uncertain);
 
 public enum SpamScanSection
 {

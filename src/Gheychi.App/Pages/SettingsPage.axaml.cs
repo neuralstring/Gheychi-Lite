@@ -5,7 +5,6 @@ using Avalonia.Input;
 using Avalonia.Rendering.Composition;
 using Avalonia.Threading;
 using Gheychi.App.Controls.Settings;
-using Gheychi.App.Gestures;
 using Gheychi.App.Localization;
 using Gheychi.App.Platforms.Android;
 using Gheychi.App.Ui;
@@ -54,19 +53,11 @@ public partial class SettingsPage : UserControl
         _spamSettings = services?.GetService<ISpamSettings>();
         _models = services?.GetService<ISpamModelUpdater>();
         _modelUpdates = services?.GetService<SpamModelUpdates>();
-        if (_modelUpdates is not null)
-            _modelUpdates.Changed += (_, _) => MainThread.BeginInvokeOnMainThread(() => _ = ShowModelUpdateAsync());
 #if SELF_UPDATE
         _appUpdates = services?.GetService<AppUpdates>();
-        if (_appUpdates is not null)
-            _appUpdates.Changed += (_, _) => MainThread.BeginInvokeOnMainThread(ShowAboutHint);
 #endif
         _spam = services?.GetService<SpamViewModel>();
-        if (_spam is not null)
-            _spam.Changed += () => MainThread.BeginInvokeOnMainThread(UpdateSpamSummary);
         _blocked = services?.GetService<IBlockedSenders>();
-        if (_blocked is not null)
-            _blocked.Changed += (_, _) => MainThread.BeginInvokeOnMainThread(ShowBlockedHint);
 
         var loc = LocalizationManager.Instance;
         HeroVersion.Text = $"v{SettingsUi.Digits(AppInfo.Current.VersionString)}";
@@ -74,6 +65,46 @@ public partial class SettingsPage : UserControl
         TileModelValue.Text = loc["Settings_ModelNone"];
         TileCaughtValue.Text = string.Format(loc["Settings_TileCaughtValue"], SettingsUi.Number(0));
     }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (_modelUpdates is not null)
+            _modelUpdates.Changed += OnModelChanged;
+#if SELF_UPDATE
+        if (_appUpdates is not null)
+            _appUpdates.Changed += OnAppUpdateChanged;
+#endif
+        if (_spam is not null)
+            _spam.Changed += OnSpamChanged;
+        if (_blocked is not null)
+            _blocked.Changed += OnBlockedChanged;
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        if (_modelUpdates is not null)
+            _modelUpdates.Changed -= OnModelChanged;
+#if SELF_UPDATE
+        if (_appUpdates is not null)
+            _appUpdates.Changed -= OnAppUpdateChanged;
+#endif
+        if (_spam is not null)
+            _spam.Changed -= OnSpamChanged;
+        if (_blocked is not null)
+            _blocked.Changed -= OnBlockedChanged;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnModelChanged(object? sender, EventArgs e) => MainThread.BeginInvokeOnMainThread(() => _ = ShowModelUpdateAsync());
+
+#if SELF_UPDATE
+    private void OnAppUpdateChanged(object? sender, EventArgs e) => MainThread.BeginInvokeOnMainThread(ShowAboutHint);
+#endif
+
+    private void OnSpamChanged() => MainThread.BeginInvokeOnMainThread(UpdateSpamSummary);
+
+    private void OnBlockedChanged(object? sender, EventArgs e) => MainThread.BeginInvokeOnMainThread(ShowBlockedHint);
 
     /// <summary>Opens the spam settings on top of whatever is open, for the Spam tab's settings button (the legacy <c>//settings?section=spam</c>).</summary>
     public void OpenSpamSettings()
@@ -110,34 +141,6 @@ public partial class SettingsPage : UserControl
         _ = ShowModelUpdateAsync();
         if (!_simsShown)
             _ = ShowSimsAsync();
-    }
-
-    /// <summary>Builds the screens behind the rows one at a time while the user is idle, so the first open pays no XAML load.</summary>
-    public async Task WarmScreensAsync()
-    {
-        foreach (var kind in Enum.GetValues<SettingsScreenKind>())
-        {
-            await UserActivity.WaitForIdleAsync();
-            if (!_screens.TryGetValue(kind, out var screen))
-                _screens[kind] = screen = Build(kind);
-
-            // Shown once, invisibly, so its first measure and layout happen now: on the tap they would stall the UI
-            // thread right when the slide starts and the slide would be over before the first frame.
-            if (_open.Contains(screen))
-                continue;
-            screen.Opacity = 0;
-            screen.IsHitTestVisible = false;
-            screen.IsVisible = true;
-            await Task.Delay(250);
-            if (!_open.Contains(screen))
-            {
-                screen.IsVisible = false;
-                screen.Opacity = 1;
-                screen.IsHitTestVisible = true;
-            }
-
-            await Task.Delay(100);
-        }
     }
 
     /// <summary>The tab left the screen (legacy OnDisappearing).</summary>
@@ -296,7 +299,7 @@ public partial class SettingsPage : UserControl
 
     private void OnHelpTapped(object? sender, TappedEventArgs e)
     {
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
         _ = HelpLink.OpenAsync();
 #endif
     }

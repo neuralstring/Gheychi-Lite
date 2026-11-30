@@ -9,6 +9,20 @@ public interface ISpamMessageRepository
     /// <summary>Newest first.</summary>
     Task<IReadOnlyList<SpamMessage>> GetAllAsync();
 
+    Task<IReadOnlyList<SpamMessage>> GetPageAsync(DateTime cutoff, long beforeTimestampMillis, long beforeId, int limit);
+
+    Task<(int Unread, IReadOnlyList<SpamMessage> Messages)> GetSenderAsync(IReadOnlyList<string> addresses, DateTime cutoff,
+        bool includeMessages, long beforeTimestampMillis, long beforeId, int limit);
+
+    Task<IReadOnlyList<string>> GetSenderAddressesAsync();
+
+    Task MarkReadAsync(IEnumerable<long> ids);
+
+    Task<SpamMessage?> GetByIdAsync(long id);
+
+    /// <summary>Whether an incoming message was quarantined after the Spam tab was last seen.</summary>
+    Task<bool> HasIncomingAfterAsync(DateTime? seen);
+
     Task DeleteAsync(IEnumerable<long> ids);
 
     Task DeleteAllAsync();

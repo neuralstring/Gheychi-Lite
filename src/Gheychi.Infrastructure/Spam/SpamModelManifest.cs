@@ -21,10 +21,15 @@ public sealed record SpamModelManifest(
     string? Sha256 = null)
 {
     public const string FileName = "manifest.json";
+    public const int MaxManifestBytes = 16 * 1024;
+    public const long MaxModelBytes = 32 * 1024 * 1024;
 
     /// <exception cref="InvalidDataException">The manifest is malformed or incomplete.</exception>
     public static SpamModelManifest Parse(byte[] json)
     {
+        if (json.Length > MaxManifestBytes)
+            throw new InvalidDataException("The spam model manifest is too large.");
+
         SpamModelManifest manifest;
         try
         {
@@ -49,12 +54,14 @@ public sealed record SpamModelManifest(
         if (manifest.Version <= 0
             || manifest.ModelFile.Length == 0
             || manifest.ModelFile != Path.GetFileName(manifest.ModelFile)
-            || manifest.ModelFile == FileName
+            || !string.Equals(Path.GetExtension(manifest.ModelFile), ".mlnet", StringComparison.OrdinalIgnoreCase)
+            || manifest.ModelFile.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('.' or '-' or '_'))
             || manifest.TextColumn.Length == 0
             || manifest.LabelColumn.Length == 0
             || manifest.SpamLabel.Length == 0
             || manifest.Normalizer < 0
-            || manifest.Size <= 0)
+            || manifest.Size is <= 0 or > MaxModelBytes
+            || manifest.Sha256 is { } hash && (hash.Length != 64 || !hash.All(Uri.IsHexDigit)))
             throw new InvalidDataException("Incomplete spam model manifest.");
 
         // A model trained on text this app cannot normalize the same way would score every message wrongly.

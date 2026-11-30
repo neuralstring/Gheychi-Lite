@@ -96,9 +96,15 @@ public sealed class MlNetSpamClassifier : ISpamClassifier, ISpamModelUpdater
                 // Never on the caller's thread, which can be the UI: the store's awaits would bring the load back to it.
                 Volatile.Write(ref _model, await Task.Run(() => _store.LoadActiveAsync(cancellationToken)));
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // An SMS broadcast may give up waiting for a cold model. Another message can try again.
+                _loadAttempted = false;
+                throw;
+            }
             finally
             {
-                _loadFailed = _model is null;
+                _loadFailed = _loadAttempted && _model is null;
             }
 
             System.Diagnostics.Debug.WriteLine($"Spam model {_model?.Version.ToString() ?? "none"} loaded in {watch.ElapsedMilliseconds} ms");

@@ -41,6 +41,7 @@ public sealed class SpamMessageRepositoryTests : IDisposable
     [Fact]
     public async Task DatabaseFromBeforeThresholdColumn_IsUpgradedInPlace()
     {
+        SQLitePCL.Batteries_V2.Init();
         var old = new SQLite.SQLiteConnection(_dbPath);
         old.Execute("CREATE TABLE SpamMessage (Id integer primary key autoincrement not null, Address varchar, Body varchar, TimestampMillis integer, SubId integer, Score float, ModelVersion integer)");
         old.Execute("INSERT INTO SpamMessage (Address, Body, TimestampMillis, SubId, Score, ModelVersion) VALUES ('a', 'kept', 1759740000000, 0, 0.9, 1)");
@@ -75,8 +76,25 @@ public sealed class SpamMessageRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task HasIncomingAfterAsync_CountsOnlyIncomingSpamNewerThanLastSeen()
+    {
+        var repository = new SpamMessageRepository(_dbPath);
+        var received = new DateTime(2026, 10, 6, 12, 0, 0, DateTimeKind.Local);
+        var message = new SpamMessage(0, "sender", "sample", received, 0, 0.95f, 1);
+
+        await repository.AddAsync(message with { Timestamp = received.AddHours(1), ScanId = 3 });
+        Assert.False(await repository.HasIncomingAfterAsync(null));
+
+        await repository.AddAsync(message);
+        Assert.True(await repository.HasIncomingAfterAsync(null));
+        Assert.True(await repository.HasIncomingAfterAsync(received.AddMilliseconds(-1)));
+        Assert.False(await repository.HasIncomingAfterAsync(received));
+    }
+
+    [Fact]
     public async Task SpamStoredBeforeTheScanColumn_StillExpiresByAge()
     {
+        SQLitePCL.Batteries_V2.Init();
         var old = new SQLite.SQLiteConnection(_dbPath);
         old.Execute("CREATE TABLE SpamMessage (Id integer primary key autoincrement not null, Address varchar, Body varchar, TimestampMillis integer, SubId integer, Score float, ModelVersion integer, Threshold float)");
         old.Execute("INSERT INTO SpamMessage (Address, Body, TimestampMillis, SubId, Score, ModelVersion, Threshold) VALUES ('a', 'expired', 1000, 0, 0.9, 1, 0.85)");
@@ -84,6 +102,7 @@ public sealed class SpamMessageRepositoryTests : IDisposable
 
         var repository = new SpamMessageRepository(_dbPath);
         Assert.Equal(0, Assert.Single(await repository.GetAllAsync()).ScanId);
+        Assert.True(await repository.HasIncomingAfterAsync(null));
 
         await repository.DeleteOlderThanAsync(new DateTime(2026, 1, 1));
         Assert.Empty(await repository.GetAllAsync());

@@ -50,6 +50,11 @@ public static class ExternalSendRequests
             return;
 
         intent.PutExtra(HandledExtra, true);
+        Queue(request);
+    }
+
+    internal static void Queue(ExternalSendRequest request)
+    {
         Volatile.Write(ref _pending, request);
 
         if (ChatPresence.IsAppVisible)
@@ -75,7 +80,9 @@ public static class ExternalSendRequests
         if (data?.Scheme is not { } scheme || !SmsSchemes.Contains(scheme, StringComparer.OrdinalIgnoreCase))
             return null;
 
-        var specific = data.SchemeSpecificPart ?? string.Empty;
+        // Split the URI's structure before decoding. Escaped ampersands or plus signs in the
+        // body are literal characters, and decoding twice can truncate or change a draft.
+        var specific = data.EncodedSchemeSpecificPart ?? string.Empty;
         var query = string.Empty;
         var at = specific.IndexOf('?');
         if (at >= 0)

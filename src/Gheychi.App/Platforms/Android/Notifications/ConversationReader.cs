@@ -5,7 +5,7 @@ using AndroidX.Core.Content;
 
 namespace Gheychi.App.Platforms.Android.Notifications;
 
-internal readonly record struct UnreadMessage(string Body, long TimestampMillis);
+internal readonly record struct UnreadMessage(string Body, long TimestampMillis, long Id = 0);
 
 /// <summary>The few provider reads a notification needs. Each is one small indexed query.</summary>
 internal static class ConversationReader
@@ -63,13 +63,13 @@ internal static class ConversationReader
         {
             using var cursor = context.ContentResolver?.Query(
                 uri,
-                [Telephony.Sms.InterfaceConsts.Body, Telephony.Sms.InterfaceConsts.Date],
+                [Telephony.Sms.InterfaceConsts.Body, Telephony.Sms.InterfaceConsts.Date, Telephony.Sms.InterfaceConsts.Id],
                 UnreadFilter,
                 [threadId.ToString()],
-                $"{Telephony.Sms.InterfaceConsts.Date} DESC LIMIT {MaxUnreadShown}");
+                $"{Telephony.Sms.InterfaceConsts.Date} DESC, {Telephony.Sms.InterfaceConsts.Id} DESC LIMIT {MaxUnreadShown}");
 
             while (cursor is not null && cursor.MoveToNext())
-                result.Add(new UnreadMessage(cursor.GetString(0) ?? string.Empty, cursor.GetLong(1)));
+                result.Add(new UnreadMessage(cursor.GetString(0) ?? string.Empty, cursor.GetLong(1), cursor.GetLong(2)));
         }
         catch (Exception)
         {
@@ -78,6 +78,19 @@ internal static class ConversationReader
 
         result.Reverse();
         return result;
+    }
+
+    public static string? ReadUnreadBody(Context context, long threadId, long messageId, long timestampMillis)
+    {
+        var uri = Telephony.Sms.ContentUri;
+        if (uri is null)
+            return null;
+
+        using var cursor = context.ContentResolver?.Query(
+            uri, [Telephony.Sms.InterfaceConsts.Body],
+            $"{UnreadFilter} AND {Telephony.Sms.InterfaceConsts.Id} = ? AND {Telephony.Sms.InterfaceConsts.Date} = ?",
+            [threadId.ToString(), messageId.ToString(), timestampMillis.ToString()], null);
+        return cursor is not null && cursor.MoveToFirst() ? cursor.GetString(0) : null;
     }
 
     /// <summary>Address-book name for the number, or null. Alphanumeric senders are never contacts, so they cost no query.</summary>

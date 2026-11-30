@@ -20,8 +20,7 @@ namespace Gheychi.App.Pages;
 
 public partial class MessagesPage : UserControl, IPageSwipeClient
 {
-    private const double RowHeight = 76;
-    private const int PreloadBuffer = 3;
+    public const double RowHeight = 62;
     private const int RecentSuggestionCount = 5;
 
     private const int ArchiveZIndex = 1;
@@ -36,16 +35,11 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
     private const double CommitProgress = 0.22;
 
     private bool _animating;
-    private long _lastScrollTime;
-    private bool _timerRunning;
     private bool _topRestorePending;
     private long _lastTappedThreadId;
     private long _lastTappedThreadTick;
     private bool _holdFired;
     private bool _pressInBackEdge;
-    private bool _overlaysWarmedUp;
-    private bool _earlyPreloadStarted;
-    private bool _inboxShown;
     private bool _composeBusy;
     private bool _archiveOpen;
     private bool _swipeDragging;
@@ -62,26 +56,24 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
     private string? _sharedText;
     private ProfileView? _profileOverlay;
     private SpamOverlay? _spamPopup;
-    private Control? _warming;
 
     private MessagesViewModel? Vm => DataContext as MessagesViewModel;
 
     /// <inheritdoc cref="MessagesViewModel.CachedInboxTried"/>
     internal Task CachedInboxTried => Vm?.CachedInboxTried ?? Task.CompletedTask;
 
-    // ChatView (1000+ lines of XAML) and SearchView are only needed once the user opens them; they are built when first
-    // needed or by the warm-up, so the first inbox frame does not wait for them.
+    // Build each overlay on first use and keep it for subsequent visits.
     private ChatView ChatOverlay => _chatOverlay ??= CreateChatOverlay();
     private SearchView SearchOverlay => _searchOverlay ??= CreateSearchOverlay();
     private ComposeView ComposeOverlay => _composeOverlay ??= CreateComposeOverlay();
     private ArchiveView ArchiveOverlay => _archiveOverlay ??= CreateArchiveOverlay();
     private ShareView ShareOverlay => _shareOverlay ??= CreateShareOverlay();
     private ProfileView ProfileOverlay => _profileOverlay ??= CreateProfileOverlay();
-    private bool IsChatClosed => _chatOverlay is null || !_chatOverlay.IsVisible || ReferenceEquals(_chatOverlay, _warming);
-    private bool IsSearchClosed => _searchOverlay is null || !_searchOverlay.IsVisible || ReferenceEquals(_searchOverlay, _warming);
-    private bool IsComposeClosed => _composeOverlay is null || !_composeOverlay.IsVisible || ReferenceEquals(_composeOverlay, _warming);
+    private bool IsChatClosed => _chatOverlay is null || !_chatOverlay.IsVisible;
+    private bool IsSearchClosed => _searchOverlay is null || !_searchOverlay.IsVisible;
+    private bool IsComposeClosed => _composeOverlay is null || !_composeOverlay.IsVisible;
     private bool IsShareClosed => _shareOverlay is null || !_shareOverlay.IsVisible;
-    private bool IsProfileClosed => _profileOverlay is null || !_profileOverlay.IsVisible || ReferenceEquals(_profileOverlay, _warming);
+    private bool IsProfileClosed => _profileOverlay is null || !_profileOverlay.IsVisible;
 
     private static Panel Overlays => MainView.Current!.Overlays;
 
@@ -100,10 +92,6 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
         InitializeComponent();
         Services.StartupTiming.Mark("messagespage.xaml");
         DataContext = viewModel;
-        viewModel.PreloadTargets = VisibleThreads;
-        viewModel.FolderSwitching += () => ThreadsList.Opacity = 0;
-        viewModel.FolderSwitched += OnFolderSwitched;
-        viewModel.Threads.CollectionChanged += (_, _) => KeepInboxAtTop();
         Ui.RowPressEffect.Attach(ThreadsList, ThreadsHost);
 
         // The pinned rows at the top of the list are moved by holding one and dragging it.
@@ -127,8 +115,6 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
         ThreadsList.TemplateApplied += (_, e) =>
         {
             _threadsScroll = e.NameScope.Find<ScrollViewer>("ThreadsScroll");
-            if (_threadsScroll is not null)
-                _threadsScroll.ScrollChanged += OnThreadsScrolled;
         };
 
         // Opened from a notification on a cold start: show the chat, not an inbox that is about to be covered.
@@ -148,12 +134,38 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
         Services.StartupTiming.Mark("messagespage.end");
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (Vm is { } vm)
+        {
+            vm.FolderSwitching += OnFolderSwitching;
+            vm.FolderSwitched += OnFolderSwitched;
+            vm.Threads.CollectionChanged += OnInboxItemsChanged;
+        }
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        if (Vm is { } vm)
+        {
+            vm.FolderSwitching -= OnFolderSwitching;
+            vm.FolderSwitched -= OnFolderSwitched;
+            vm.Threads.CollectionChanged -= OnInboxItemsChanged;
+        }
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnFolderSwitching() => ThreadsList.Opacity = 0;
+
+    private void OnInboxItemsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) => KeepInboxAtTop();
+
     // ---- Overlay creation -----------------------------------------------------------------------
 
     private ChatView CreateChatOverlay()
     {
         var chat = new ChatView { IsVisible = false, ZIndex = OverlayZIndex };
-        chat.BackRequested += CloseChatAsync;
+        chat.BackRequested += () => CloseChatAsync();
         chat.ProfileRequested += OnChatProfileRequested;
         chat.SectionRequested += OnChatSectionRequested;
         chat.ArchiveRequested += archive => OnProfileArchiveRequested(chat, archive);
@@ -257,7 +269,6 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
     /// <summary>The Messages tab came to the front.</summary>
     public async void OnShown()
     {
-        _inboxShown = true;
         UpdateDefaultAppGate();
         MainActivity.Resumed -= OnAppResumed;
         MainActivity.Resumed += OnAppResumed;
@@ -286,33 +297,11 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
             // async void: a failed permission request or snapshot read must not terminate the app.
             System.Diagnostics.Debug.WriteLine($"Inbox initialize failed: {ex}");
         }
-
-        if (!_earlyPreloadStarted)
-        {
-            _earlyPreloadStarted = true;
-            _ = PreloadWhenQuietAsync();
-        }
-
-        if (!_overlaysWarmedUp)
-        {
-            _overlaysWarmedUp = true;
-            _ = WarmUpOverlaysAsync();
-        }
-    }
-
-    // The chats in view are read as soon as the inbox has settled, not after every screen below has been built (that
-    // took ten seconds or more): the reading is on worker threads and waits for the finger by itself.
-    private async Task PreloadWhenQuietAsync()
-    {
-        await Task.Delay(600);
-        await WaitForQuietAsync();
-        Vm?.EnableChatPreload();
     }
 
     /// <summary>Another tab came to the front.</summary>
     public void OnHidden()
     {
-        _inboxShown = false;
         _reorder.Cancel();
         // A selection or an open menu does not wait for the user to come back to the tab.
         CloseSelectBox();
@@ -322,90 +311,6 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
         ExternalSendRequests.Requested -= OnExternalSendRequested;
         if (ReferenceEquals(PageSwipe.Client, this))
             PageSwipe.Client = null;
-    }
-
-    // Build the overlays once the inbox is on screen, so the first chat/search/compose open does not pay for building
-    // their views. Each is built in one UI-thread step, so they are built one at a time, only while nobody is touching
-    // the screen, with a pause in between.
-    private async Task WarmUpOverlaysAsync()
-    {
-        try
-        {
-            await Task.Delay(2500);
-            await WaitForInboxQuietAsync();
-            await WarmAsync(ChatOverlay, () => IsChatClosed);
-
-            await Task.Delay(1000);
-            await WaitForInboxQuietAsync();
-            await WarmAsync(SearchOverlay, () => IsSearchClosed);
-
-            await Task.Delay(1000);
-            await WaitForInboxQuietAsync();
-            if (Vm is not null)
-                ComposeOverlay.SetRecent(BuildRecentRows());
-            await ComposeOverlay.PreloadContactsAsync();
-            await WarmAsync(ComposeOverlay, () => IsComposeClosed);
-
-            await Task.Delay(1000);
-            await WaitForInboxQuietAsync();
-            await WarmAsync(ArchiveOverlay, () => !_archiveOpen && !_swipeDragging);
-
-            await Task.Delay(1000);
-            await WaitForInboxQuietAsync();
-            await WarmAsync(ProfileOverlay, () => IsProfileClosed);
-
-            // Reading chats ahead is background work that would compete with the screens above.
-            await Task.Delay(1500);
-            await WaitForQuietAsync();
-            if (Vm is { ChatPreloadEnabled: false })
-                Vm.EnableChatPreload();
-
-            await Task.Delay(1500);
-            await WaitForQuietAsync();
-            if (IPlatformApplication.Current?.Services.GetService<Gheychi.Core.Spam.ISpamClassifier>() is { } spamClassifier)
-                await Task.Run(() => spamClassifier.WarmUpAsync());
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"Warming up the overlays failed: {ex}");
-        }
-    }
-
-    // A parked overlay is collapsed, so measure and layout skip it. It is shown once, invisibly, so that its first
-    // measure, layout and row creation happen now and not on the tap that opens it.
-    private async Task WarmAsync(Control overlay, Func<bool> isParked)
-    {
-        if (!isParked())
-            return;
-
-        _warming = overlay;
-        overlay.Opacity = 0;
-        overlay.IsHitTestVisible = false;
-        overlay.IsVisible = true;
-        await Task.Delay(250);
-
-        // A real open during the wait has already taken the overlay over (EndWarm); otherwise it goes back to parked.
-        if (ReferenceEquals(_warming, overlay))
-        {
-            _warming = null;
-            overlay.IsVisible = false;
-            overlay.Opacity = 1;
-            overlay.IsHitTestVisible = true;
-        }
-    }
-
-    // An overlay that is being warmed is visible but counts as closed; a real open ends the warm-up first. A different
-    // overlay than the one opening goes back to parked, so it does not stay on screen under or over it.
-    private void EndWarm(Control opening)
-    {
-        if (_warming is not { } warming)
-            return;
-
-        _warming = null;
-        if (!ReferenceEquals(warming, opening))
-            warming.IsVisible = false;
-        warming.Opacity = 1;
-        warming.IsHitTestVisible = true;
     }
 
     // While an overlay covers the whole screen the inbox under it is collapsed too: typing in a chat must not lay out
@@ -418,51 +323,7 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
 
     private void UncoverInbox() => InboxLayer.IsVisible = true;
 
-    private async Task WaitForQuietAsync()
-    {
-        while (!IsQuiet)
-            await Task.Delay(200);
-    }
-
-    private bool IsQuiet => Environment.TickCount64 - _lastScrollTime >= 500 && UserActivity.IsIdle(700);
-
-    // Building a screen is one long UI-thread step. Done while another tab is up, it froze the tab the user had just opened.
-    private async Task WaitForInboxQuietAsync()
-    {
-        while (!_inboxShown || !IsQuiet)
-            await Task.Delay(200);
-    }
-
     // ---- Inbox list -----------------------------------------------------------------------------
-
-    private void OnThreadsScrolled(object? sender, ScrollChangedEventArgs e)
-    {
-        _lastScrollTime = Environment.TickCount64;
-
-        if (!_timerRunning)
-        {
-            // Background chat warm-up reads SMS/SQLite and allocates heavily; keep it off the CPU for the duration of a scroll burst.
-            ChatViewModel.CancelPreload();
-            _timerRunning = true;
-            _ = CheckScrollIdleAsync();
-        }
-    }
-
-    private async Task CheckScrollIdleAsync()
-    {
-        while (true)
-        {
-            await Task.Delay(350);
-            if (Environment.TickCount64 - _lastScrollTime >= 350)
-            {
-                _timerRunning = false;
-                OnScrollSettled();
-                break;
-            }
-        }
-    }
-
-    private void OnScrollSettled() => Vm?.StartChatPreload();
 
     // A row put at the top while the list sits at the top lands above the viewport: the scroll presenter's anchoring
     // follows the old first row at a sub-pixel offset, and the panel keeps that row at 0 when its viewport start is not
@@ -470,7 +331,8 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
     // Read here, before the change is laid out, so the offset is still the one the user left.
     private void KeepInboxAtTop()
     {
-        if (_topRestorePending || _threadsScroll is not { Offset.Y: < 1 })
+        // On first load there is nothing to re-anchor, and ScrollIntoView would force early layout.
+        if (_topRestorePending || _threadsScroll is not { Offset.Y: < 1, Extent.Height: > 0, Viewport.Height: > 0 })
             return;
 
         _topRestorePending = true;
@@ -480,29 +342,6 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
             if (ThreadsList.ItemCount > 0)
                 ThreadsList.ScrollIntoView(0);
         }, DispatcherPriority.Loaded);
-    }
-
-    // What is on screen plus a few rows each side, which the list has built or is about to build. Read from the scroll
-    // viewer, not from the last scroll event: the list can be showing rows it was never scrolled to.
-    private List<ThreadItem>? VisibleThreads()
-    {
-        if (Vm is not { } vm || vm.Threads.Count == 0 || _threadsScroll is not { Viewport.Height: > 0 } scroll)
-            return null;
-
-        var first = (int)(scroll.Offset.Y / RowHeight);
-        var last = (int)((scroll.Offset.Y + scroll.Viewport.Height) / RowHeight);
-        var start = Math.Max(0, first - PreloadBuffer);
-        var end = Math.Min(vm.Threads.Count - 1, last + PreloadBuffer);
-        if (end < start)
-            return null;
-
-        // The rows in view come first, then the ones beside them, nearest first.
-        var middle = (first + last) / 2.0;
-        return Enumerable.Range(start, end - start + 1)
-            .OrderBy(index => index >= first && index <= last ? 0 : 1)
-            .ThenBy(index => Math.Abs(index - middle))
-            .Select(index => vm.Threads[index])
-            .ToList();
     }
 
     private static ThreadItem? ThreadFrom(RoutedEventArgs e) =>
@@ -630,7 +469,7 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
                 if (ChatOverlay.Vm?.Thread.ThreadId == request.ThreadId)
                     return;
 
-                await CloseChatAsync();
+                await CloseChatAsync(returnToFastInbox: false);
             }
 
             if (!IsSearchClosed)
@@ -732,7 +571,7 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
         if (!IsProfileClosed)
             ParkProfileOverlay();
         if (!IsChatClosed)
-            await CloseChatAsync();
+            await CloseChatAsync(returnToFastInbox: false);
         if (!IsSearchClosed)
             ParkSearchOverlay();
         if (!IsComposeClosed)
@@ -1215,11 +1054,9 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
         _animating = true;
         try
         {
-            EndWarm(ChatOverlay);
 
             // Yield SQLite to the opening chat immediately: stop list warm-up
             // queries so page 1 + its history prefetch run uncontended.
-            ChatViewModel.CancelPreload();
 
             // An uncached chat is reset to its skeleton and its page is read on a worker thread meanwhile.
             var chat = ChatOverlay;
@@ -1287,7 +1124,7 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
 
     private bool HasFullOverlayUnderChat => !IsSearchClosed || !IsComposeClosed || !IsShareClosed;
 
-    private async Task CloseChatAsync()
+    private async Task CloseChatAsync(bool returnToFastInbox = true)
     {
         if (_animating)
             return;
@@ -1295,6 +1132,15 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
         try
         {
             await ChatOverlay.Close();
+#if NATIVE_INBOX
+            if (returnToFastInbox && !HasFullOverlayUnderChat && Platform.CurrentActivity is MainActivity activity
+                && activity.ReturnToNativeInbox())
+            {
+                ChatViewModel.FlushActiveDraft();
+                ParkChatOverlay();
+                return;
+            }
+#endif
             if (!HasFullOverlayUnderChat)
                 UncoverInbox();
 
@@ -1302,12 +1148,7 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
             ParkChatOverlay();
 
             // Replies sent, messages read or deleted inside the chat are not in the list yet.
-            // Opening the chat stopped the reading ahead of the others.
-            if (Vm != null)
-            {
-                _ = Vm.LoadThreadsAsync();
-                Vm.StartChatPreload();
-            }
+            _ = Vm?.LoadThreadsAsync();
         }
         catch (InvalidOperationException)
         {
@@ -1356,7 +1197,7 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
             if (ChatOverlay.Vm?.Thread is { } open && PhoneNumberNormalizer.ToContactKey(number) == PhoneNumberNormalizer.ToLookupKey(open.Phone))
                 return;
 
-            await CloseChatAsync();
+            await CloseChatAsync(returnToFastInbox: false);
             await OpenConversationAsync(number, null);
         }
         catch (Exception ex)
@@ -1401,7 +1242,6 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
         _animating = true;
         try
         {
-            EndWarm(ProfileOverlay);
             var profile = ProfileOverlay;
             ChatOverlay.ReleaseInputFocus();
             profile.Bind(thread, IsArchived(thread.ThreadId));
@@ -1513,7 +1353,7 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
         await OpenSearchAsync();
     }
 
-    private async Task OpenSearchAsync()
+    internal async Task OpenSearchAsync(bool fromNativeInbox = false)
     {
         if (_animating)
             return;
@@ -1522,9 +1362,16 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
         {
             // The overlay keeps its view model: a new one per open re-bound the whole screen (every list
             // and binding) and re-read the recent searches and SIMs right before the slide. Park clears it.
-            EndWarm(SearchOverlay);
             var search = SearchOverlay;
             search.Initialize();
+            if (fromNativeInbox)
+            {
+                OverlayAnimator.SetTranslation(search, 0, 0);
+                search.IsVisible = true;
+                CoverInbox();
+                search.FocusSearchInput();
+                return;
+            }
             var distance = OverlayDistance;
             OverlayAnimator.SetTranslation(search, 0, distance);
             search.IsVisible = true;
@@ -1554,6 +1401,13 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
         {
             // The overlay leaves with what it shows; it is cleared once it is out of sight.
             SearchOverlay.UnfocusSearchInput();
+#if NATIVE_INBOX
+            if (Platform.CurrentActivity is MainActivity activity && activity.ReturnToNativeInbox())
+            {
+                ParkSearchOverlay();
+                return;
+            }
+#endif
             UncoverInbox();
 
             await OverlayAnimator.SlideYAsync(SearchOverlay, 0, OverlayDistance, OverlayAnimator.CloseDuration, decelerate: false);
@@ -1621,7 +1475,10 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
 
     // ---- Compose --------------------------------------------------------------------------------
 
-    private async void OnComposeTapped(object? sender, TappedEventArgs e)
+    private async void OnComposeTapped(object? sender, TappedEventArgs e) =>
+        await OpenComposeFromLauncherAsync();
+
+    internal async Task OpenComposeFromLauncherAsync()
     {
         try
         {
@@ -1643,7 +1500,6 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
         _animating = true;
         try
         {
-            EndWarm(ComposeOverlay);
             var compose = ComposeOverlay;
             var distance = OverlayDistance;
             compose.PrepareForOpen(BuildRecentRows(), distance);
@@ -1819,7 +1675,6 @@ public partial class MessagesPage : UserControl, IPageSwipeClient
     public void OnSwipeStarted()
     {
         _swipeDragging = true;
-        EndWarm(ArchiveOverlay);
         var archive = ArchiveOverlay;
         if (Vm != null)
             archive.Initialize(Vm);

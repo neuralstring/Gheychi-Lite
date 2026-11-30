@@ -12,7 +12,7 @@ namespace Gheychi.App.Platforms.Android.Services;
 /// Looks for an app update once a day, also while the app is not used, and posts a notification for a new version.
 /// A job and not an alarm: the system runs it once there is a network, batched with other apps' work.
 /// </summary>
-[Service(Name = "com.evergreen.gheychiapp.UpdateCheckJob", Permission = "android.permission.BIND_JOB_SERVICE", Exported = true)]
+[Service(Name = "com.neuralstring.gheychilite.UpdateCheckJob", Permission = "android.permission.BIND_JOB_SERVICE", Exported = true)]
 public class UpdateCheckJob : JobService
 {
     private const int JobId = 7402;

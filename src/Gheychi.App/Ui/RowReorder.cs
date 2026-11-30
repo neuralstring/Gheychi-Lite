@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Animation.Easings;
 using Avalonia.Controls;
-using Avalonia.Controls.Presenters;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Rendering.Composition;
@@ -265,20 +264,20 @@ public sealed class RowReorder
     private static void Lift(Control row)
     {
         row.ZIndex = 10;
-        if (row is ContentPresenter presenter)
+        if (row is Border border)
         {
-            presenter.Background = Palette.Pick("#FFFFFF", "#2A2C31");
-            presenter.BoxShadow = BoxShadows.Parse("0 4 14 0 #38000000");
+            border.Background = Palette.Pick("#FFFFFF", "#2A2C31");
+            border.BoxShadow = BoxShadows.Parse("0 4 14 0 #38000000");
         }
     }
 
     private static void Drop(Control row)
     {
         row.ZIndex = 0;
-        if (row is ContentPresenter presenter)
+        if (row is Border border)
         {
-            presenter.Background = null;
-            presenter.BoxShadow = default;
+            border.Background = null;
+            border.BoxShadow = default;
         }
     }
 

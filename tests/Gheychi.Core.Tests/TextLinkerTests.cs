@@ -230,4 +230,17 @@ public class TextLinkerTests
 
         Assert.Equal("48219", TextLinker.Target(text, span));
     }
+
+    [Theory]
+    [InlineData("Your Acme code is X7K2P9. Do not share it.", "X7K2P9")]
+    [InlineData("Verification code: 482 913. It expires in 10 minutes.", "482913")]
+    public void DetectedCodeAndLinkCopyUseTheSameText(string text, string expected)
+    {
+        var spans = TextLinker.Find(text, out var code)!;
+        var span = Assert.Single(spans, span => span.Kind == LinkKind.Code);
+
+        Assert.Equal(expected, code?.Code);
+        Assert.Equal(TextLinker.FindOtp(text, spans), code);
+        Assert.Equal(expected, TextLinker.Target(text, span));
+    }
 }

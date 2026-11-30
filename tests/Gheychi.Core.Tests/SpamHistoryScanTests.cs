@@ -116,6 +116,21 @@ public sealed class SpamHistoryScanTests
     }
 
     [Fact]
+    public async Task CheckoutCode_IsProtectedWhileTheSameSendersInstallmentOfferIsScored()
+    {
+        const string coupon = "تخفیف خرید آنلاین\nکد: SAMPLE";
+        const string financing = "تخفیف خرید آنلاین قسطی\nکد: SAMPLE";
+        var classifier = new FakeClassifier(new() { [coupon] = 0.99f, [financing] = 0.99f });
+
+        var result = await Scan(classifier).RunAsync(
+            [Sms(1, "merchant", coupon), Sms(2, "merchant", financing)], new HashSet<string>(), 0.85f);
+
+        Assert.Equal([financing], classifier.Scored);
+        Assert.Equal(2L, Assert.Single(result.Candidates).Sms.Id);
+        Assert.Equal(1, result.Skipped);
+    }
+
+    [Fact]
     public async Task MessageTheModelCannotScore_IsCountedUnchecked()
     {
         var result = await Scan(new FakeClassifier(new() { ["ad"] = 0.99f })).RunAsync(

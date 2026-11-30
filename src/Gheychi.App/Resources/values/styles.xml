@@ -12,4 +12,10 @@
         <item name="android:windowLightStatusBar">@bool/light_system_bars</item>
         <item name="android:windowLightNavigationBar">@bool/light_system_bars</item>
     </style>
+
+    <!-- On the native inbox build, leave the previous screen on display while the destination draws. -->
+    <style name="Gheychi.Content" parent="@style/Gheychi.Splash">
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowBackground">@color/launch_background</item>
+    </style>
 </resources>

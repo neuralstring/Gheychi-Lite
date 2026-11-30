@@ -8,7 +8,7 @@ using Gheychi.Core.Services;
 namespace Gheychi.App.Platforms.Android.Receivers;
 
 /// <summary>Sends a scheduled or delayed message when its alarm goes off. Not exported: only the app's own alarm may run it.</summary>
-[BroadcastReceiver(Name = "com.evergreen.gheychiapp.ScheduledSendReceiver", Exported = false)]
+[BroadcastReceiver(Name = "com.neuralstring.gheychilite.ScheduledSendReceiver", Exported = false)]
 public sealed class ScheduledSendReceiver : BroadcastReceiver
 {
     public override void OnReceive(Context? context, Intent? intent)
@@ -49,8 +49,14 @@ public sealed class ScheduledSendReceiver : BroadcastReceiver
         // Stored in the conversation's thread before sending, and the open chat told: its held bubble went at the claim,
         // and without the thread the provider can file the row under a differently written number, leaving the chat empty.
         var rowId = await sms.QueueOutgoingAsync(message.Address, message.Text, message.SubId, message.ThreadId);
+        if (rowId <= 0)
+        {
+            store.Add(message);
+            return SmsSendResult.Failed;
+        }
         MainThread.BeginInvokeOnMainThread(() => NotificationActionReceiver.RaiseThreadsChanged(message.ThreadId));
-        var result = await sms.SendSmsAsync(message.Address, message.Text, message.SubId, rowId);
+        // Finish the broadcast as soon as the message is handed to Android. The radio receivers update the stored row.
+        var result = await sms.SendSmsAsync(message.Address, message.Text, message.SubId, rowId, waitForRadio: false);
         MainThread.BeginInvokeOnMainThread(() => NotificationActionReceiver.RaiseThreadsChanged(message.ThreadId));
         return result;
     }

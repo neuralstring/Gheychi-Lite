@@ -13,7 +13,7 @@ namespace Gheychi.App.Platforms.Android.Services;
 /// <summary>Hands a downloaded update to the system's package installer, which asks the user to confirm.</summary>
 internal static class ApkInstaller
 {
-    public const string ActionStatus = "com.evergreen.gheychiapp.INSTALL_STATUS";
+    public const string ActionStatus = "com.neuralstring.gheychilite.INSTALL_STATUS";
     private const int StatusRequestCode = 7401;
 
     public enum ApkCheck

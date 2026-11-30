@@ -7,12 +7,14 @@ using Gheychi.Core.Spam;
 namespace Gheychi.App.Platforms.Android.Receivers;
 
 [BroadcastReceiver(
-    Name = "com.evergreen.gheychiapp.SmsDeliverReceiver",
+    Name = "com.neuralstring.gheychilite.SmsDeliverReceiver",
     Permission = "android.permission.BROADCAST_SMS",
     Exported = true)]
 [IntentFilter(["android.provider.Telephony.SMS_DELIVER"])]
 public class SmsDeliverReceiver : BroadcastReceiver
 {
+    private const string LogTag = "Gheychi.Sms";
+
     public static event Action<long>? SmsReceived;
 
     /// <summary>A message was quarantined as spam. Raised on the main thread.</summary>
@@ -23,38 +25,58 @@ public class SmsDeliverReceiver : BroadcastReceiver
         if (context is null || intent is null || intent.Action != "android.provider.Telephony.SMS_DELIVER")
             return;
 
-        var messages = Telephony.Sms.Intents.GetMessagesFromIntent(intent);
-        if (messages is null || messages.Length == 0)
-            return;
-
-        var first = messages.FirstOrDefault(m => m is not null);
-        if (first is null)
-            return;
-
-        // A long SMS arrives as several PDUs in one intent; they are one message.
-        var body = string.Concat(messages.Where(m => m is not null).Select(m => m.DisplayMessageBody));
-        var address = first.DisplayOriginatingAddress ?? string.Empty;
-        var timestamp = first.TimestampMillis;
-        var subId = ReadSubscriptionId(intent);
-
-        // The provider write and the notification queries stay off the main thread. goAsync keeps the
-        // process alive until they finish, without a service or a wake lock.
-        var pending = GoAsync();
-        Task.Run(async () =>
+        var receivedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        try
         {
-            try
+            var messages = Telephony.Sms.Intents.GetMessagesFromIntent(intent);
+            if (messages?.FirstOrDefault(m => m is not null) is not { } first)
             {
-                await IncomingSmsHandler.HandleAsync(context, address, body, timestamp, subId, RaiseSmsReceived, RaiseSpamReceived);
+                if (IsOrderedBroadcast)
+                    ResultCode = (Result)SmsIntentResult.GenericError;
+                return;
             }
-            catch (Exception ex)
+
+            // A long SMS arrives as several PDUs in one intent; they are one message.
+            var body = string.Concat(messages.Where(m => m is not null).Select(m => m.DisplayMessageBody));
+            var address = first.DisplayOriginatingAddress ?? string.Empty;
+            var sentAt = first.TimestampMillis;
+            var subId = ReadSubscriptionId(intent);
+
+            var appContext = context.ApplicationContext ?? context;
+            var ordered = IsOrderedBroadcast;
+            var pending = GoAsync();
+            _ = Task.Run(async () =>
             {
-                System.Diagnostics.Debug.WriteLine($"SMS handling failed: {ex}");
-            }
-            finally
-            {
-                pending?.Finish();
-            }
-        });
+                var handled = false;
+                try
+                {
+                    handled = await IncomingSmsHandler.HandleAsync(
+                        appContext, address, body, receivedAt, sentAt, subId, RaiseSmsReceived, RaiseSpamReceived);
+                }
+                catch (Exception ex)
+                {
+                    global::Android.Util.Log.Error(LogTag, $"SMS handling failed: {ex.GetType().Name}");
+                }
+                finally
+                {
+                    try
+                    {
+                        if (!handled && ordered && pending is not null)
+                            pending.ResultCode = (Result)SmsIntentResult.GenericError;
+                    }
+                    finally
+                    {
+                        pending?.Finish();
+                    }
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            global::Android.Util.Log.Error(LogTag, $"SMS decoding failed: {ex.GetType().Name}");
+            if (IsOrderedBroadcast)
+                ResultCode = (Result)SmsIntentResult.GenericError;
+        }
     }
 
     // Runs on the main thread: a subscriber exception here would kill the app.
@@ -84,9 +106,18 @@ public class SmsDeliverReceiver : BroadcastReceiver
 
     private static int ReadSubscriptionId(Intent intent)
     {
-        var subId = intent.GetIntExtra("subscription", -1);
-        if (subId <= 0)
-            subId = intent.GetIntExtra("android.telephony.extra.SUBSCRIPTION_INDEX", -1);
-        return subId;
+        // Older devices and current Android use different keys and numeric representations.
+        using var extras = intent.Extras;
+        return ReadId("subscription") is var legacy and >= 0 ? legacy : ReadId("android.telephony.extra.SUBSCRIPTION_INDEX");
+
+        int ReadId(string key)
+        {
+#pragma warning disable CA1422
+            using var value = extras?.Get(key);
+#pragma warning restore CA1422
+            return value is Java.Lang.Number number && number.LongValue() is var id and >= 0 and <= int.MaxValue
+                ? (int)id
+                : -1;
+        }
     }
 }

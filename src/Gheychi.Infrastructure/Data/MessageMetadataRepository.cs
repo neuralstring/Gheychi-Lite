@@ -22,7 +22,7 @@ public sealed class MessageMetadataRepository : IMessageMetadataRepository
             Directory.CreateDirectory(dir);
         }
 
-        _db = new SQLiteAsyncConnection(path, SQLiteOpenFlags.ReadWrite | SQLiteOpenFlags.Create | SQLiteOpenFlags.FullMutex);
+        _db = LocalDatabase.Connect(path);
     }
 
     public MessageMetadataRepository(SQLiteAsyncConnection connection)

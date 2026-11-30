@@ -62,6 +62,17 @@ public sealed class GitHubSpamModelSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetLatest_RejectsOversizedManifestAndModel()
+    {
+        const string path = "releases/latest/download/manifest.json";
+        _handler.Respond(path, Manifest() + new string(' ', SpamModelManifest.MaxManifestBytes));
+        Assert.Null(await Create().GetLatestAsync());
+
+        _handler.Respond(path, Manifest(size: SpamModelManifest.MaxModelBytes + 1));
+        Assert.Null(await Create().GetLatestAsync());
+    }
+
+    [Fact]
     public async Task GetLatest_ServerError_Throws()
     {
         _handler.Status = HttpStatusCode.ServiceUnavailable;
@@ -88,6 +99,7 @@ public sealed class GitHubSpamModelSourceTests : IDisposable
     [Theory]
     [InlineData(4, null)]
     [InlineData(null, "00")]
+    [InlineData(null, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
     public async Task Download_NotMatchingManifest_ThrowsAndLeavesNothing(int? size, string? sha256)
     {
         _handler.Respond("releases/download/model-v5/spam.mlnet", ModelBytes);

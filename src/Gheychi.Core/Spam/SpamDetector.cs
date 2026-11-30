@@ -21,12 +21,14 @@ public sealed class SpamDetector(ISpamClassifier classifier, ISpamSettings setti
         return score is { } s && s.Probability >= threshold ? new SpamVerdict(s, threshold) : null;
     }
 
-    /// <summary>Messages never judged, whatever the model would say: from a contact or trusted sender, empty, or a reaction.</summary>
+    /// <summary>Messages kept out of the spam model, including ordinary checkout codes.</summary>
     public bool IsExempt(string address, string body, bool fromContact) =>
         fromContact
-        || string.IsNullOrWhiteSpace(body)
         || trustedSenders.IsTrusted(address)
+        || string.IsNullOrWhiteSpace(body)
         // A reaction (Liked "...") quotes a message of the conversation; it is never spam, and quarantining it
         // made the reaction vanish for the person who sent it.
-        || ReactionHelper.TryParseReaction(body).IsReaction;
+        || ReactionHelper.TryParseReaction(body).IsReaction
+        || DiscountOffer.HasCheckoutCode(body)
+        || TextLinker.FindOtp(body) is { IsConfident: true };
 }

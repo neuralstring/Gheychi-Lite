@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Avalonia.Media;
-using Gheychi.App.Gestures;
 using Gheychi.App.Platforms.Android.Notifications;
 using Gheychi.App.Platforms.Android.Receivers;
 using Gheychi.App.Platforms.Android.Services;
@@ -30,8 +29,6 @@ public sealed class ChatViewModel : INotifyPropertyChanged
     private static readonly Dictionary<long, PreparedChatData> RecentCache = [];
     private static readonly List<long> CacheOrder = [];
     private static readonly object CacheLock = new();
-    private static CancellationTokenSource? _preloadCts;
-    private static readonly object PreloadLock = new();
     private static IReadOnlyDictionary<int, int>? _simSlotMap;
     private static IReadOnlyDictionary<int, string>? _simCarrierMap;
     private static IReadOnlyList<SimCardInfo>? _activeSims;
@@ -81,7 +78,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged
                 OnPropertyChanged(nameof(IsInputBarVisible));
         };
 
-        _ = EnsureSimInfoLoadedAsync();
+        _ = UpdateSimInfoForViewAsync();
 
         if (thread != null && thread.ThreadId > 0)
         {
@@ -248,57 +245,6 @@ public sealed class ChatViewModel : INotifyPropertyChanged
         }
     }
 
-    public static void PreloadVisibleThreads(IEnumerable<ThreadItem> threads, ISmsService smsService, IDateFormattingService dateFormatter, int maxThreads = 15)
-    {
-        lock (PreloadLock)
-        {
-            _preloadCts?.Cancel();
-            _preloadCts?.Dispose();
-            _preloadCts = new CancellationTokenSource();
-        }
-
-        var ct = _preloadCts.Token;
-        _ = Task.Run(async () =>
-        {
-            List<ThreadItem> pending;
-            lock (CacheLock)
-                pending = threads.Where(thread => !RecentCache.ContainsKey(thread.ThreadId)).Take(maxThreads).ToList();
-
-            try
-            {
-                // A few at a time, in the order given (the ones in view first). The open chat's own query has priority
-                // (opening cancels this), so the warm-up only stays out of the way of the finger.
-                await Parallel.ForEachAsync(pending, new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = ct }, async (thread, token) =>
-                {
-                    await UserActivity.WaitForIdleAsync(150, token);
-
-                    try
-                    {
-                        var generation = CurrentCacheGeneration();
-                        var loader = new ChatViewModel(null, smsService, dateFormatter);
-                        var data = await loader.FetchMessagesAsync(thread, RecentPageSize, cancellationToken: token);
-
-                        // Empty means the provider failed (a thread always has messages); caching it
-                        // would open that chat blank. A bumped generation means a message arrived
-                        // while this was being read, so the page is already stale.
-                        if (!token.IsCancellationRequested && data.RawCount > 0 && generation == CurrentCacheGeneration())
-                            AddToCache(thread.ThreadId, data);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch
-                    {
-                    }
-                });
-            }
-            catch (OperationCanceledException)
-            {
-            }
-        }, ct);
-    }
-
     /// <summary>
     /// Starts reading a notified conversation the moment its tap arrives, in parallel with the app starting up
     /// or resuming, so the chat opens with its messages already cached. Returns the conversation's unread count.
@@ -318,10 +264,8 @@ public sealed class ChatViewModel : INotifyPropertyChanged
                 var dateFormatter = services!.GetService<IDateFormattingService>() ?? new DateFormattingService();
                 var generation = CurrentCacheGeneration();
                 var thread = ThreadItem.ForConversation(request.ThreadId, request.SubId, request.Name, request.Address);
-                var loader = new ChatViewModel(null, smsService, dateFormatter);
-
                 // The hint widens the page when more is unread than one page holds, so the divider is found.
-                var data = await loader.FetchMessagesAsync(thread, RecentPageSize, unreadHint: unread);
+                var data = await FetchPageAsync(smsService, dateFormatter, thread, RecentPageSize, 0, default, unread, false);
                 if (data.RawCount > 0 && generation == CurrentCacheGeneration())
                     AddToCache(request.ThreadId, data);
             }
@@ -404,9 +348,16 @@ public sealed class ChatViewModel : INotifyPropertyChanged
         return StickyDate;
     }
 
-    public async Task<PreparedChatData> FetchMessagesAsync(ThreadItem thread, int? limit = RecentPageSize, int offset = 0, CancellationToken cancellationToken = default, int unreadHint = 0)
+    public Task<PreparedChatData> FetchMessagesAsync(ThreadItem thread, int? limit = RecentPageSize, int offset = 0,
+        CancellationToken cancellationToken = default, int unreadHint = 0) =>
+        FetchPageAsync(_smsService, _dateFormatter, thread, limit, offset, cancellationToken, unreadHint, _isSelectionMode);
+
+    // Notification and inbox taps can read ahead before Avalonia starts. This path must not create a view model,
+    // which owns UI resources such as the pending-send timer.
+    private static async Task<PreparedChatData> FetchPageAsync(ISmsService smsService, IDateFormattingService dateFormatter,
+        ThreadItem thread, int? limit, int offset, CancellationToken cancellationToken, int unreadHint, bool isSelectionMode)
     {
-        await EnsureSimInfoLoadedAsync();
+        await EnsureSimInfoLoadedAsync(smsService).ConfigureAwait(false);
         var isDual = _isDualSim ?? false;
         var slotMap = _simSlotMap;
         var carrierMap = _simCarrierMap;
@@ -420,8 +371,9 @@ public sealed class ChatViewModel : INotifyPropertyChanged
             fetchLimit = Math.Min(unread + 10, 100);
         }
 
-        var rawMessages = await _smsService.GetMessagesAsync(thread.ThreadId, fetchLimit, offset, cancellationToken);
-        var now = DateTime.Now;
+        var rawMessages = await smsService.GetMessagesAsync(thread.ThreadId, fetchLimit, offset, cancellationToken).ConfigureAwait(false);
+        var nowOffset = DateTimeOffset.Now;
+        var now = nowOffset.LocalDateTime;
         var culture = CultureInfo.CurrentUICulture;
 
         DateTime? lastDate = null;
@@ -434,7 +386,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged
         {
             if (lastDate == null || msg.Timestamp.Date != lastDate.Value.Date)
             {
-                newItems.Add(new DateSeparatorItem(_dateFormatter.FormatDateSeparator(msg.Timestamp, now, culture)));
+                newItems.Add(new DateSeparatorItem(dateFormatter.FormatDateSeparator(msg.Timestamp, now, culture)));
                 lastDate = msg.Timestamp.Date;
             }
 
@@ -446,14 +398,15 @@ public sealed class ChatViewModel : INotifyPropertyChanged
                 newItems.Add(new UnreadSeparatorItem(unreadLabel));
             }
 
-            var timeStr = _dateFormatter.FormatMessageTime(msg.Timestamp, culture);
+            var timeStr = dateFormatter.FormatMessageTime(msg.Timestamp, culture);
             var slot = ResolveSlot(msg.SubId, slotMap);
             var carrier = ResolveCarrier(msg.SubId, slot, carrierMap);
 
             // A code is only offered while it is fresh, on a message that came in.
-            var links = TextLinker.Find(msg.Body);
-            var code = !msg.IsOutgoing && links is not null && now - msg.Timestamp <= OtpDetector.FreshFor
-                ? TextLinker.FindOtp(msg.Body, links)
+            var links = TextLinker.Find(msg.Body, out var detectedCode);
+            var code = !msg.IsOutgoing && detectedCode is not null &&
+                       OtpDetector.IsFresh(new DateTimeOffset(msg.Timestamp).ToUnixTimeMilliseconds(), nowOffset)
+                ? detectedCode
                 : null;
 
             var chatMsg = new ChatMessage
@@ -478,7 +431,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged
                 SimSlot = slot,
                 CarrierName = carrier,
                 IsDualSim = isDual,
-                IsSelectionMode = offset > 0 && _isSelectionMode
+                IsSelectionMode = offset > 0 && isSelectionMode
             };
 
             newItems.Add(chatMsg);
@@ -493,7 +446,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged
         }
 
         var lastSep = newItems.OfType<DateSeparatorItem>().LastOrDefault();
-        var sticky = lastSep?.Text ?? _dateFormatter.FormatStickyDate(now, now, culture);
+        var sticky = lastSep?.Text ?? dateFormatter.FormatStickyDate(now, now, culture);
         // A thread opened externally or on a cold start can arrive with SubId=0 before inbox metadata loads:
         // prefer the newest message's SIM in that thread before falling back to Settings' default SIM.
         var messageSubId = rawMessages.LastOrDefault(m => m.SubId > 0)?.SubId ?? 0;
@@ -579,53 +532,37 @@ public sealed class ChatViewModel : INotifyPropertyChanged
         }, ct);
     }
 
-    public static void CancelPreload()
+    private async Task UpdateSimInfoForViewAsync()
     {
-        lock (PreloadLock)
+        await EnsureSimInfoLoadedAsync(_smsService).ConfigureAwait(false);
+        MainThread.BeginInvokeOnMainThread(() =>
         {
-            _preloadCts?.Cancel();
-        }
+            OnPropertyChanged(nameof(ActiveSims));
+            UpdateMessageSimSlots();
+        });
     }
 
-    private async Task EnsureSimInfoLoadedAsync()
+    private static Task EnsureSimInfoLoadedAsync(ISmsService smsService)
     {
-        Task task;
         lock (SimInitLock)
         {
-            if (_simSlotMap != null && _simCarrierMap != null && _isDualSim.HasValue && _activeSims != null)
-                return;
-
-            _simLoadTask ??= Task.Run(async () =>
+            return _simLoadTask ??= Task.Run(async () =>
             {
                 try
                 {
-                    var slotMap = await _smsService.GetSimSlotMapAsync();
-                    var carrierMap = await _smsService.GetSimCarrierMapAsync();
-                    var isDual = await _smsService.IsDualSimAsync();
-                    var simList = await _smsService.GetActiveSimsAsync();
+                    var slotMap = await smsService.GetSimSlotMapAsync();
+                    var carrierMap = await smsService.GetSimCarrierMapAsync();
+                    var isDual = await smsService.IsDualSimAsync();
+                    var simList = await smsService.GetActiveSimsAsync();
                     _simSlotMap = slotMap;
                     _simCarrierMap = carrierMap;
                     _isDualSim = isDual;
                     _activeSims = simList;
-                    MainThread.BeginInvokeOnMainThread(() =>
-                    {
-                        OnPropertyChanged(nameof(ActiveSims));
-                        UpdateMessageSimSlots();
-                    });
                 }
                 catch
                 {
                 }
             });
-            task = _simLoadTask;
-        }
-
-        try
-        {
-            await task;
-        }
-        catch
-        {
         }
     }
 

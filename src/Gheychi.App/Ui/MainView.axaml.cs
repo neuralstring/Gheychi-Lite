@@ -50,13 +50,40 @@ public partial class MainView : UserControl
 
     public static MainView? Current { get; private set; }
 
+#if NATIVE_INBOX
+    private static SpamPage? _preparedSpamPage;
+    private static SettingsPage? _preparedSettingsPage;
+
+    internal static void PreparePages()
+    {
+        // Instantiate only detached top-level pages. Data and nested controls are loaded on demand.
+        if (Platform.CurrentActivity is not null)
+            return;
+
+        _preparedSpamPage ??= new SpamPage();
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (Platform.CurrentActivity is null)
+                _preparedSettingsPage ??= new SettingsPage();
+        }, DispatcherPriority.Background);
+    }
+#endif
+
     /// <summary>The layer full-screen overlays are added to; later children are above earlier ones (or use <c>ZIndex</c>).</summary>
     public Panel Overlays => OverlayHost;
 
     /// <summary>Done once the inbox shows what it had last time (or has nothing to show); done at once when another page opened first.</summary>
-    public Task InboxPainted => (_pages[MessagesIndex] as MessagesPage)?.CachedInboxTried ?? Task.CompletedTask;
+    public Task InboxPainted => _selected == MessagesIndex && !_nativeOverlayOpened
+        ? (_pages[MessagesIndex] as MessagesPage)?.CachedInboxTried ?? Task.CompletedTask
+        : Task.CompletedTask;
 
-    public MainView()
+    private bool _nativeOverlayOpened;
+
+    public MainView() : this(null)
+    {
+    }
+
+    internal MainView(string? destination)
     {
         StartupTiming.Mark("mainview.start");
         InitializeComponent();
@@ -65,10 +92,11 @@ public partial class MainView : UserControl
         TopLevel.SetAutoSafeAreaPadding(this, false);
         FontFamily = AppFonts.Regular;
         FlowDirection = CultureService.GetFlowDirection();
-        DispatcherTimer.RunOnce(MainActivity.UseAppBackground, TimeSpan.FromMilliseconds(800));
-
         // A tapped notification opens a chat or the spam tab; the request is kept until this view is up.
-        Select(ChatLaunchRequests.HasPending || ExternalSendRequests.HasPending ? MessagesIndex : SpamTabRequests.Take() ? SpamIndex : MessagesIndex);
+        _nativeOverlayOpened = destination == "search";
+        Select(ChatLaunchRequests.HasPending || ExternalSendRequests.HasPending || _nativeOverlayOpened
+            ? MessagesIndex
+            : SpamTabRequests.Take() ? SpamIndex : MessagesIndex);
 
         AddHandler(PointerPressedEvent, OnPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerMovedEvent, OnPointerMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -80,6 +108,7 @@ public partial class MainView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        Current = this;
 
         _topLevel = TopLevel.GetTopLevel(this);
         if (_topLevel is null)
@@ -178,13 +207,13 @@ public partial class MainView : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        base.OnDetachedFromVisualTree(e);
-
         ChatLaunchRequests.Requested -= OnChatLaunchRequested;
         ExternalSendRequests.Requested -= OnChatLaunchRequested;
         SpamTabRequests.Requested -= OnSpamTabRequested;
         MainActivity.Resumed -= OnAppResumed;
         SmsDeliverReceiver.SpamReceived -= OnSpamArrived;
+        UnsubscribeUpdates();
+        _insetSettle?.Stop();
         // The pages subscribe to static events while shown; an activity that is gone must not keep answering them.
         _detached = true;
         foreach (var page in _pages)
@@ -209,6 +238,10 @@ public partial class MainView : UserControl
                 pane.StateChanged -= OnInsetsChanged;
             _topLevel = null;
         }
+
+        if (ReferenceEquals(Current, this))
+            Current = null;
+        base.OnDetachedFromVisualTree(e);
     }
 
     public void SelectMessagesTab() => Select(MessagesIndex);
@@ -224,6 +257,13 @@ public partial class MainView : UserControl
 
     public void ShowSettings() => Select(SettingsIndex);
 
+#if NATIVE_INBOX
+    internal Task OpenInboxSearchAsync() =>
+        _pages[MessagesIndex] is MessagesPage messages
+            ? messages.OpenSearchAsync(fromNativeInbox: true)
+            : Task.CompletedTask;
+#endif
+
     private void OnChatLaunchRequested() => MainThread.BeginInvokeOnMainThread(() => Select(MessagesIndex));
 
     private void OnSpamTabRequested() => MainThread.BeginInvokeOnMainThread(() =>
@@ -232,7 +272,7 @@ public partial class MainView : UserControl
             Select(SpamIndex);
     });
 
-    private void Select(int index)
+    private void Select(int index, bool animate = true)
     {
         if (index == _selected)
             return;
@@ -248,23 +288,23 @@ public partial class MainView : UserControl
         var old = previous >= 0 ? _pages[previous] : null;
         var forward = index != MessagesIndex;
         // The page that slides in starts invisible, or its first frame would show it in place.
-        if (old is not null && forward)
+        if (old is not null && forward && animate)
             page.Opacity = 0;
         page.IsVisible = true;
         NotifyShown(page);
         if (old is not null)
         {
             NotifyHidden(old);
-            _ = TransitionAsync(old, page, forward);
+            if (animate)
+                _ = TransitionAsync(old, page, forward);
+            else
+                FinishTransition(page);
         }
 
         if (index == SpamIndex)
             SetSpamBadge(false);
         else if (previous == SpamIndex)
             _ = UpdateSpamBadgeAsync();
-
-        if (previous < 0)
-            _ = BuildOtherTabsAsync();
     }
 
     // Going out to Spam or Settings the new page slides over the inbox; coming back it slides off again. The window is
@@ -301,20 +341,22 @@ public partial class MainView : UserControl
         {
             // A switch made meanwhile has taken over: it puts everything away when it ends.
             if (token == _transition)
-            {
-                var shown = _selected >= 0 ? _pages[_selected] : null;
-                foreach (var each in _pages)
-                {
-                    if (each is null)
-                        continue;
+                FinishTransition(_pages[_selected]);
+        }
+    }
 
-                    if (!ReferenceEquals(each, shown))
-                        each.IsVisible = false;
-                    OverlayAnimator.SetTranslation(each, 0, 0);
-                    each.Opacity = 1;
-                    each.ZIndex = 0;
-                }
-            }
+    private void FinishTransition(Control? shown)
+    {
+        _transition++;
+        foreach (var page in _pages)
+        {
+            if (page is null)
+                continue;
+
+            page.IsVisible = ReferenceEquals(page, shown);
+            OverlayAnimator.SetTranslation(page, 0, 0);
+            page.Opacity = 1;
+            page.ZIndex = 0;
         }
     }
 
@@ -323,7 +365,7 @@ public partial class MainView : UserControl
         Control page = index switch
         {
             SpamIndex => CreateSpamPage(),
-            SettingsIndex => new SettingsPage(),
+            SettingsIndex => CreateSettingsPage(),
             _ => new MessagesPage()
         };
         page.IsVisible = false;
@@ -341,7 +383,12 @@ public partial class MainView : UserControl
 
     private SpamPage CreateSpamPage()
     {
+#if NATIVE_INBOX
+        var spam = _preparedSpamPage ?? new SpamPage();
+        _preparedSpamPage = null;
+#else
         var spam = new SpamPage();
+#endif
         spam.OpenSpamSettingsRequested += () =>
         {
             Select(SettingsIndex);
@@ -350,32 +397,15 @@ public partial class MainView : UserControl
         return spam;
     }
 
-    // Switching tabs only toggles visibility, so the first switch must not pay for building the page: the other tabs
-    // are built once the inbox has drawn and is left alone.
-    private async Task BuildOtherTabsAsync()
+    private static SettingsPage CreateSettingsPage()
     {
-        try
-        {
-            // Counted from the first frame: from the constructor, 600 ms ended inside the first render, and the Spam
-            // page was built on the UI thread before the inbox was on screen.
-            await MainActivity.FirstFrame;
-            await Task.Delay(600);
-            foreach (var index in (int[])[SpamIndex, SettingsIndex])
-            {
-                await UserActivity.WaitForIdleAsync();
-                StartupTiming.Mark($"tab{index}.start");
-                _pages[index] ??= CreatePage(index);
-                StartupTiming.Mark($"tab{index}.end");
-                await Task.Delay(300);
-            }
-
-            if (_pages[SettingsIndex] is SettingsPage settings)
-                await settings.WarmScreensAsync();
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"Building the other tabs failed: {ex}");
-        }
+#if NATIVE_INBOX
+        var page = _preparedSettingsPage ?? new SettingsPage();
+        _preparedSettingsPage = null;
+        return page;
+#else
+        return new SettingsPage();
+#endif
     }
 
     private static void NotifyShown(Control page)
@@ -434,9 +464,14 @@ public partial class MainView : UserControl
         // Back from the Spam or Settings page goes to the inbox, not out of the app.
         if (!handled && _selected != MessagesIndex)
         {
-            Select(MessagesIndex);
+            SelectMessagesTab();
             handled = true;
         }
+
+#if NATIVE_INBOX
+        if (!handled && Platform.CurrentActivity is MainActivity activity)
+            handled = activity.BackFromInbox();
+#endif
 
         if (handled)
             e.Handled = true;
@@ -445,13 +480,14 @@ public partial class MainView : UserControl
     // ---- Keyboard and system bars --------------------------------------------------------------
 
     private GlobalLayoutListener? _globalLayoutListener;
-    private int _insetSettleVersion;
+    private DispatcherTimer? _insetSettle;
+    private double _keyboardHeight;
 
     /// <summary>Re-reads system bars and keyboard insets immediately and after any in-flight IME animation settles.</summary>
     public void RefreshKeyboardInsets() => ScheduleApplyInsets();
 
     /// <summary>Current keyboard lift applied to the root layout, in DIPs.</summary>
-    public double CurrentKeyboardHeight => Root.Padding.Bottom;
+    public double CurrentKeyboardHeight => _keyboardHeight;
 
     private void OnInsetsChanged(object? sender, EventArgs e) => ScheduleApplyInsets();
 
@@ -525,17 +561,44 @@ public partial class MainView : UserControl
         return 0;
     }
 
+    private (double Visible, double Overlap) ReadLegacyKeyboard(TopLevel topLevel)
+    {
+        if (ContentView is not { Height: > 0 } content || content.RootView is not { Height: > 0 } decor)
+            return default;
+
+        using var visibleFrame = new global::Android.Graphics.Rect();
+        content.GetWindowVisibleDisplayFrame(visibleFrame);
+        var position = new int[2];
+        decor.GetLocationOnScreen(position);
+        var occluded = position[1] + decor.Height - visibleFrame.Bottom;
+        var scale = Math.Max(1, topLevel.RenderScaling);
+        // A normal system bar can also clip the visible frame. An IME is taller, or is already reported open.
+        if (occluded <= 0 || (occluded < 80 * scale && topLevel.InputPane?.State != InputPaneState.Open))
+            return default;
+
+        // AdjustResize already takes some or all of this space out of the Android view. Padding the entire IME
+        // height again leaves a dark band above the keyboard and can push the results completely out of view.
+        content.GetLocationOnScreen(position);
+        var overlap = Math.Max(0, position[1] + content.Height - visibleFrame.Bottom);
+        return (occluded / scale, overlap / scale);
+    }
+
     private void OnContentLayoutChanged(object? sender, global::Android.Views.View.LayoutChangeEventArgs e) => ScheduleApplyInsets();
 
     private void ScheduleApplyInsets()
     {
         ApplyInsets();
-        var version = ++_insetSettleVersion;
-        DispatcherTimer.RunOnce(() =>
+        if (_insetSettle is null)
         {
-            if (version == _insetSettleVersion)
+            _insetSettle = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(140) };
+            _insetSettle.Tick += (_, _) =>
+            {
+                _insetSettle.Stop();
                 ApplyInsets();
-        }, TimeSpan.FromMilliseconds(140));
+            };
+        }
+        _insetSettle.Stop();
+        _insetSettle.Start();
     }
 
     private void ApplyInsets()
@@ -552,10 +615,13 @@ public partial class MainView : UserControl
             Math.Max(0, safe.Right - offset.Right),
             Math.Max(0, safe.Bottom - offset.Bottom));
 
-        var keyboard = ComputeKeyboardHeight(_topLevel, Math.Max(0, offset.Bottom));
+        var (keyboardHeight, keyboard) = OperatingSystem.IsAndroidVersionAtLeast(30)
+            ? (ComputeKeyboardHeight(_topLevel, 0), ComputeKeyboardHeight(_topLevel, Math.Max(0, offset.Bottom)))
+            : ReadLegacyKeyboard(_topLevel);
+        _keyboardHeight = keyboardHeight;
 
         // The keyboard covers the navigation bar, so while it is up it alone sets the bottom edge.
-        _safeBottom = keyboard > 0 ? 0 : safe.Bottom;
+        _safeBottom = keyboardHeight > 0 ? 0 : safe.Bottom;
         var rootPadding = new Thickness(safe.Left, safe.Top, safe.Right, keyboard);
         var hostMargin = new Thickness(0, 0, 0, _safeBottom);
         if (Root.Padding != rootPadding)
@@ -587,12 +653,28 @@ public partial class MainView : UserControl
         _subscribed = true;
 #if SELF_UPDATE
         if (services.GetService<AppUpdates>() is { } app)
-            app.Changed += (_, _) => _ = UpdateBadgeAsync();
+            app.Changed += OnUpdatesChanged;
 #endif
         if (services.GetService<SpamModelUpdates>() is { } model)
-            model.Changed += (_, _) => _ = UpdateBadgeAsync();
+            model.Changed += OnUpdatesChanged;
         _ = UpdateBadgeAsync();
     }
+
+    private void UnsubscribeUpdates()
+    {
+        if (!_subscribed || IPlatformApplication.Current?.Services is not { } services)
+            return;
+
+        _subscribed = false;
+#if SELF_UPDATE
+        if (services.GetService<AppUpdates>() is { } app)
+            app.Changed -= OnUpdatesChanged;
+#endif
+        if (services.GetService<SpamModelUpdates>() is { } model)
+            model.Changed -= OnUpdatesChanged;
+    }
+
+    private void OnUpdatesChanged(object? sender, EventArgs args) => _ = UpdateBadgeAsync();
 
     private void OnSpamArrived(SpamMessage message) => _ = UpdateSpamBadgeAsync();
 
@@ -611,8 +693,7 @@ public partial class MainView : UserControl
             if (IPlatformApplication.Current?.Services.GetService<ISpamMessageRepository>() is not { } repository)
                 return;
 
-            var seen = SpamDigestPreferences.SeenAt;
-            var any = (await Task.Run(() => repository.GetAllAsync())).Any(m => m.ScanId == 0 && (seen is null || m.Timestamp > seen));
+            var any = await repository.HasIncomingAfterAsync(SpamDigestPreferences.SeenAt);
             MainThread.BeginInvokeOnMainThread(() => SetSpamBadge(any && _selected != SpamIndex));
         }
         catch (Exception ex)
@@ -652,7 +733,6 @@ public partial class MainView : UserControl
 
     private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        UserActivity.Touched();
         EndSwipeTracking();
         if (Sheet.IsOpen || _swipe is null || PageSwipe.Client is not { } client || !client.CanSwipeFrom(e.Source as Visual))
             return;

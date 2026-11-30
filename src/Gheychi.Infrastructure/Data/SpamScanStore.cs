@@ -42,6 +42,8 @@ public sealed class SpamScanCandidateEntity
 
     public long DateMillis { get; set; }
 
+    public long SentMillis { get; set; }
+
     public int SubId { get; set; }
 
     public bool Unread { get; set; }
@@ -74,7 +76,7 @@ public sealed class SpamScanStore : ISpamScanStore
         if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
             Directory.CreateDirectory(dir);
 
-        _db = new SQLiteAsyncConnection(databasePath, SQLiteOpenFlags.ReadWrite | SQLiteOpenFlags.Create | SQLiteOpenFlags.FullMutex);
+        _db = LocalDatabase.Connect(databasePath);
     }
 
     private async Task EnsureInitializedAsync()
@@ -125,6 +127,7 @@ public sealed class SpamScanStore : ISpamScanStore
                     Address = c.Sms.Address,
                     Body = c.Sms.Body,
                     DateMillis = c.Sms.DateMillis,
+                    SentMillis = c.Sms.SentMillis,
                     SubId = c.Sms.SubId,
                     Unread = c.Sms.Unread,
                     Score = c.Score,
@@ -153,7 +156,7 @@ public sealed class SpamScanStore : ISpamScanStore
 
             var rows = await _db.Table<SpamScanCandidateEntity>().Where(c => c.ScanId == scan.Id).OrderBy(c => c.Id).ToListAsync();
             var candidates = rows.Select(c => new SpamScanCandidate(
-                new ReceivedSms(c.SmsId, c.ThreadId, c.Address, c.Body, c.DateMillis, c.SubId, c.Unread, FromContact: false),
+                new ReceivedSms(c.SmsId, c.ThreadId, c.Address, c.Body, c.DateMillis, c.SubId, c.Unread, FromContact: false, c.SentMillis),
                 c.Score,
                 c.ModelVersion,
                 (SpamScanSection)c.Section,

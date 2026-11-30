@@ -12,13 +12,13 @@ namespace Gheychi.App.Platforms.Android.Receivers;
 
 /// <summary>The "Mark as read" and inline "Reply" buttons of a message notification.</summary>
 [BroadcastReceiver(
-    Name = "com.evergreen.gheychiapp.NotificationActionReceiver",
+    Name = "com.neuralstring.gheychilite.NotificationActionReceiver",
     Exported = false)]
 public sealed class NotificationActionReceiver : BroadcastReceiver
 {
-    public const string ActionMarkRead = "com.evergreen.gheychiapp.NOTIFICATION_MARK_READ";
-    public const string ActionReply = "com.evergreen.gheychiapp.NOTIFICATION_REPLY";
-    public const string ActionCopyCode = "com.evergreen.gheychiapp.NOTIFICATION_COPY_CODE";
+    public const string ActionMarkRead = "com.neuralstring.gheychilite.NOTIFICATION_MARK_READ";
+    public const string ActionReply = "com.neuralstring.gheychilite.NOTIFICATION_REPLY";
+    public const string ActionCopyCode = "com.neuralstring.gheychilite.NOTIFICATION_COPY_CODE";
 
     /// <summary>How long a reply waits for the radio before the notification is dismissed anyway; the send itself carries on.</summary>
     private static readonly TimeSpan ReplyWait = TimeSpan.FromSeconds(4);
@@ -39,7 +39,8 @@ public sealed class NotificationActionReceiver : BroadcastReceiver
         var address = intent.GetStringExtra(NotificationIds.ExtraAddress) ?? string.Empty;
         var subId = intent.GetIntExtra(NotificationIds.ExtraSubId, -1);
         var replyText = action == ActionReply ? ReadReplyText(intent) : null;
-        var code = action == ActionCopyCode ? intent.GetStringExtra(NotificationIds.ExtraCode) : null;
+        var messageId = intent.GetLongExtra(NotificationIds.ExtraMessageId, 0);
+        var timestampMillis = intent.GetLongExtra(NotificationIds.ExtraMessageTimestamp, 0);
 
         var pending = GoAsync();
         Task.Run(async () =>
@@ -51,7 +52,7 @@ public sealed class NotificationActionReceiver : BroadcastReceiver
                 else if (action == ActionReply)
                     await ReplyAsync(context, threadId, address, subId, replyText);
                 else if (action == ActionCopyCode)
-                    CopyCode(context, threadId, code);
+                    CopyCode(context, threadId, address, subId, messageId, timestampMillis);
             }
             catch (Exception ex)
             {
@@ -64,14 +65,21 @@ public sealed class NotificationActionReceiver : BroadcastReceiver
         });
     }
 
-    // The code is on the clipboard, and with it taken the message is read: its notification goes.
-    private static void CopyCode(Context context, long threadId, string? code)
+    // Only the message whose code was copied is marked read. Other unread alerts must survive.
+    private static void CopyCode(Context context, long threadId, string address, int subId, long messageId, long timestampMillis)
     {
-        if (string.IsNullOrEmpty(code))
+        if (messageId <= 0 || !OtpDetector.IsFresh(timestampMillis, DateTimeOffset.UtcNow) ||
+            TextLinker.FindOtp(ConversationReader.ReadUnreadBody(context, threadId, messageId, timestampMillis)) is not { } code)
+        {
+            MessageNotifier.Refresh(context, threadId, address, subId);
             return;
+        }
 
-        OtpClipboard.CopyWithFeedback(context, code);
-        MarkRead(context, threadId);
+        if (OtpClipboard.CopyWithFeedback(context, code.Code) && AndroidSmsService.MarkMessageRead(context, threadId, messageId))
+        {
+            MessageNotifier.Refresh(context, threadId, address, subId);
+            MainThread.BeginInvokeOnMainThread(() => RaiseThreadsChanged(threadId));
+        }
     }
 
     private static string? ReadReplyText(Intent intent)

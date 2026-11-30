@@ -1,8 +1,9 @@
 using Gheychi.App.Localization;
+using Gheychi.App.Services;
 using Gheychi.App.Ui;
 using Gheychi.Core.Spam;
 
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
 namespace Gheychi.App.Controls;
 
 /// <summary>A user's correction of the spam detector: from the Spam tab ("not spam") or a chat ("spam").</summary>
@@ -12,16 +13,17 @@ internal static class SpamReport
     /// Shows the message in an editable box so the user can take out anything personal before it leaves the phone,
     /// then sends what is left in the background and tells the user how it went. False when the user cancelled.
     /// </summary>
-    public static async Task<bool> SubmitAsync(string body, bool isSpam)
+    public static async Task<bool> SubmitAsync(string address, string body, bool isSpam)
     {
-        if (string.IsNullOrWhiteSpace(body) || IPlatformApplication.Current?.Services.GetService<ISpamReporter>() is not { } reporter)
+        if (ProtectedSmsSender.Matches(address) || string.IsNullOrWhiteSpace(body) ||
+            IPlatformApplication.Current?.Services.GetService<ISpamReporter>() is not { } reporter)
             return false;
 
         string? text;
         try
         {
             // Called from async void tap handlers: nothing here may throw.
-            text = await EditAsync(body, isSpam);
+            text = await EditAsync(TextNormalizer.Normalize(body), isSpam);
         }
         catch (Exception ex)
         {

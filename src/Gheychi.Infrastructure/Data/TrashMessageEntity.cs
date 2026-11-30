@@ -14,6 +14,13 @@ public sealed class TrashMessageEntity
 
     public long DateMs { get; set; }
 
+    public long SentMillis { get; set; }
+
+    [Indexed]
+    public long SourceId { get; set; }
+
+    public bool WasUnread { get; set; }
+
     public int Type { get; set; }
 
     public int SubId { get; set; }

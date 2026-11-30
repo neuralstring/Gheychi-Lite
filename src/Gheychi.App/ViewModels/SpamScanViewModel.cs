@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using Gheychi.App.Localization;
 using Gheychi.App.Platforms.Android.Receivers;
+using Gheychi.App.Services;
 using Gheychi.Core.Services;
 using Gheychi.Core.Spam;
 
@@ -111,7 +112,8 @@ public sealed class SpamScanViewModel : INotifyPropertyChanged
 
     public FastObservableCollection<object> Rows { get; } = new();
 
-    public IEnumerable<ScanMessageRow> SelectedMessages => _groups.SelectMany(g => g.All).Where(m => m.Selected && !m.Kept);
+    public IEnumerable<ScanMessageRow> SelectedMessages => _groups.SelectMany(g => g.All)
+        .Where(m => m.Selected && !m.Kept && !_trusted.IsTrusted(m.Address));
     public int SelectedCount => SelectedMessages.Count();
 
     /// <summary>Picks up a review left from an earlier run of the app. Call from the UI thread.</summary>
@@ -356,17 +358,19 @@ public sealed class SpamScanViewModel : INotifyPropertyChanged
                     foreach (var c in chunk)
                     {
                         var id = await _repository.AddAsync(new SpamMessage(0, c.Sms.Address, c.Sms.Body,
-                            DateTimeOffset.FromUnixTimeMilliseconds(c.Sms.DateMillis).LocalDateTime, c.Sms.SubId, c.Score,
-                            c.ModelVersion, threshold, scan.Id, c.Sms.Unread));
+                            SmsTimestamp.LocalDate(c.Sms.DateMillis), c.Sms.SubId, c.Score,
+                            c.ModelVersion, threshold, scan.Id, c.Sms.Unread, c.Sms.SentMillis));
                         if (id > 0)
                             stored.Add((c, id));
                     }
 
-                    var removed = (await _sms.RemoveReceivedAsync(stored.Select(s => s.Candidate.Sms).ToList())).ToHashSet();
-                    // Changed since the scan (or the delete failed): it stays in the inbox, so its copy goes.
-                    await _repository.DeleteAsync(stored.Where(s => !removed.Contains(s.Candidate.Sms.Id)).Select(s => s.Id).ToList());
-                    movedCount += removed.Count;
-                    changedCount += chunk.Length - removed.Count;
+                    var result = await _sms.RemoveReceivedAsync(stored.Select(s => s.Candidate.Sms).ToList());
+                    var preserve = result.Removed.Concat(result.Uncertain).ToHashSet();
+                    // A provider error can leave a committed delete, so only discard copies the provider
+                    // confirmed it left alone.
+                    await _repository.DeleteAsync(stored.Where(s => !preserve.Contains(s.Candidate.Sms.Id)).Select(s => s.Id).ToList());
+                    movedCount += result.Removed.Count;
+                    changedCount += chunk.Length - result.Removed.Count;
                 }
                 return (movedCount, changedCount);
             });
@@ -444,12 +448,13 @@ public sealed class SpamScanViewModel : INotifyPropertyChanged
             Sender = PhoneNumberNormalizer.FormatDisplay(c.Sms.Address),
             Body = c.Sms.Body,
             Score = c.Score,
-            Time = DateTimeOffset.FromUnixTimeMilliseconds(c.Sms.DateMillis).LocalDateTime,
-            DateText = _dates.FormatDateSeparator(DateTimeOffset.FromUnixTimeMilliseconds(c.Sms.DateMillis).LocalDateTime, DateTime.Now, culture),
+            Time = SmsTimestamp.LocalDate(c.Sms.DateMillis),
+            DateText = _dates.FormatDateSeparator(SmsTimestamp.LocalDate(c.Sms.DateMillis), DateTime.Now, culture),
             Selected = c.Selected
         };
 
-        foreach (var g in candidates.GroupBy(c => PhoneNumberNormalizer.ToLookupKey(c.Sms.Address)))
+        foreach (var g in candidates.Where(c => !ProtectedSmsSender.Matches(c.Sms.Address))
+                     .GroupBy(c => PhoneNumberNormalizer.ToLookupKey(c.Sms.Address)))
         {
             var hits = g.Where(c => c.Section != SpamScanSection.Sender).OrderByDescending(c => c.Sms.DateMillis).Select(Row).ToList();
             if (hits.Count == 0)

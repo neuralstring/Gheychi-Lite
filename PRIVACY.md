@@ -1,82 +1,27 @@
-<p align="center">
-  <img src="design/gheychi-icon.svg" width="84" alt="Gheychi">
-</p>
+# Gheychi Lite privacy policy
 
-<h1 align="center">Privacy Policy &amp; Data Safety</h1>
+[فارسی](PRIVACY.fa.md) · [README](README.en.md)
 
-<p align="center">
-  <b>Gheychi</b> (<code>com.evergreen.gheychiapp</code>) · Open-source Android SMS/MMS manager<br>
-  Effective date: 2026-11-27 · License: GNU GPL-3.0
-</p>
+This policy covers the GitHub release of Gheychi Lite (`com.neuralstring.gheychilite`).
 
-<p align="center">
-  <a href="PRIVACY.fa.md">فارسی</a> ·
-  <a href="README.en.md">README</a> ·
-  <a href="https://github.com/MahdiyarGHD/sms-spam-dataset">Dataset &amp; model</a> ·
-  <a href="https://github.com/MahdiyarGHD/GheychiApp/issues">Issues</a>
-</p>
+## What stays on your phone
 
----
+- Gheychi Lite reads and writes SMS through Android's message store. It saves settings, drafts, and items moved to Spam or Trash in local app storage. Classification runs on the phone and sends no SMS text to a server.
+- If you grant contacts access, the app shows saved names and photos and can use the contact list when deciding whether to filter a sender. It does not upload contacts.
+- The release has no accounts, analytics, crash reporting, or spam report submission. It stores spam labels on your phone.
 
-> **Summary:** Your SMS messages and contacts stay on your phone. Spam detection runs offline on-device, and text only leaves your phone if you explicitly choose to edit and submit a spam/ham report.
+## Internet access
 
-## 🔒 Local-Only Data & On-Device Processing
+The app can fetch public model information and updates from the [upstream GitHub repository](https://github.com/MahdiyarGHD/sms-spam-dataset) over HTTPS. These requests do not include SMS content or contacts. App updates are downloaded separately from [Gheychi Lite Releases](https://github.com/neuralstring/Gheychi-Lite/releases). Links you choose to open go to your browser. If you use voice search in Full UI, Android hands your audio to its speech recognition service.
 
-- **SMS & MMS messages:** Your SMS inbox, conversations, drafts, folders, pinned chats, scheduled sends, trash, and spam quarantine records are stored locally on your device (in Android's Telephony storage and the app's local SQLite database and preferences).
-- **On-device spam filtering:** Spam classification runs locally on your phone using an embedded ML.NET model (`SpamModelStore` / `MlNetSpamClassifier`). Incoming and historical messages are **never** automatically uploaded or sent to any server for filtering.
-- **Contacts:** Saved contacts are read locally on your device to display contact names and photos and to avoid treating messages from known contacts as spam. Contact names, numbers, and photos never leave your device.
-- **No user accounts:** Gheychi has no accounts, sign-in, or cloud sync service.
+## Android permissions
 
-## 🌐 Network Requests & Optional Data Sharing
+- SMS permissions let Android's default texting app read, send, receive, and organize messages. Android also requires the app to register handlers for picture messages and quick replies to declined calls. Use an app with MMS and call replies if you need those features.
+- Phone-state access identifies the active SIMs. Contacts access displays names and photos.
+- Notification and vibration permissions support alerts. Alarm and boot permissions support scheduled SMS and spam summaries.
 
-Gheychi does not run background telemetry or tracking. Network access (`INTERNET` / `ACCESS_NETWORK_STATE`) is only used for:
+## Keeping and deleting messages
 
-### Optional User-Initiated Spam / Not-Spam Reports
-- **When it happens:** Only when you explicitly choose to report a message as **Spam** or **Not spam** and confirm sending in the editable preview dialog.
-- **What is sent:** Phone numbers and web links are stripped automatically before the preview is shown, and you can edit or delete any personal details (such as names, OTP codes, or addresses) before tapping send. Only the edited message text and its label (`spam` or `ham`) are sent over HTTPS to a Google Form connected to the open-source [sms-spam-dataset](https://github.com/MahdiyarGHD/sms-spam-dataset) project.
-- **What is not sent:** Gheychi does not attach your phone number, sender address, contacts, account info, or device advertising/hardware IDs to a report.
+Deleting a message or moving it to Spam can remove it from Android's shared message store. The app’s local database and settings are removed by uninstalling. Restore anything you want to keep from Spam or Trash before uninstalling. In **Full UI → Settings → Privacy & storage**, you can clear your search history and spam records.
 
-### Spam Detection Model Updates
-- **When it happens:** Periodically (or when you tap to check in Settings) to check for newer public spam classification models.
-- **What happens:** The app fetches `manifest.json` and `.mlnet` model files over HTTPS from the public GitHub repository [MahdiyarGHD/sms-spam-dataset](https://github.com/MahdiyarGHD/sms-spam-dataset). No SMS contents, contacts, or user identifiers are uploaded.
-
-### App Updates (Distribution-Specific)
-- **Google Play builds (`GheychiSelfUpdate=false`):** App self-update checks, APK downloading, and `REQUEST_INSTALL_PACKAGES` are disabled at build time. App updates are handled exclusively by Google Play.
-- **GitHub APK builds (`GheychiSelfUpdate=true`):** Standalone builds check the public GitHub Releases Atom feed (`MahdiyarGHD/GheychiApp`) and download signed release APKs when requested by the user.
-
-## 📱 Permissions Used
-
-| Permission | Purpose |
-|---|---|
-| `READ_SMS`, `RECEIVE_SMS`, `SEND_SMS`, `RECEIVE_MMS`, `RECEIVE_WAP_PUSH` | Core default SMS app functionality: reading, receiving, organizing, and sending messages. |
-| `READ_CONTACTS` | Displaying contact names/photos and excluding saved contacts from spam filtering (local only). |
-| `POST_NOTIFICATIONS` | Showing local message, delivery report, and daily spam summary notifications. |
-| `SCHEDULE_EXACT_ALARM`, `RECEIVE_BOOT_COMPLETED` | Delivering scheduled messages and daily spam summary notifications on time and restoring alarms after reboot. |
-| `INTERNET`, `ACCESS_NETWORK_STATE` | Downloading public spam model updates and submitting optional user-confirmed spam/ham reports. |
-| `REQUEST_INSTALL_PACKAGES` | **Not included in Google Play builds.** Used only in standalone GitHub APK builds for in-app updates. |
-
-## 🛡️ Ads, Analytics & Third-Party Trackers
-
-- Gheychi contains **no advertisements**, **no analytics SDKs**, and **no crash-reporting or behavioral tracking SDKs**.
-- Links you choose to tap inside SMS messages or Settings (such as Help & feedback, Privacy policy, or Open-source licenses) open in your device's browser.
-
-## 🗑️ Data Retention & Control
-
-- **On-device data:** You can clear saved search queries and all quarantined spam records anytime in **Settings → Privacy & storage**, delete individual messages or empty Trash, or uninstall the app to remove its local database and preferences.
-- **Voluntary spam reports:** Because submitted reports do not include user or device identifiers, individual anonymous entries sent to the public dataset cannot be tied back to you or removed after submission.
-
-## 📊 Google Play Data Safety Summary
-
-| Data Safety Category | Collected? | Shared with Third Parties? | Details |
-|---|---|---|---|
-| **Messages (Other in-app messages)** | Optional (user-initiated only) | No | Sent over HTTPS only if you explicitly edit and submit a spam/ham report to improve the open-source spam dataset. Not linked to your identity. |
-| **Contacts** | No | No | Read locally on-device only; never uploaded. |
-| **Personal info / Financial / Location** | No | No | Not collected. |
-| **Device or other IDs** | No | No | Not collected. |
-| **App activity / Crash logs / Diagnostics** | No | No | Not collected. |
-
-- **Data encryption in transit:** Network requests (model downloads from GitHub and optional user-submitted reports to Google Forms) use HTTPS.
-
-## 📬 Contact
-
-If you have questions about this policy or want to report a privacy issue, please open an issue at [github.com/MahdiyarGHD/GheychiApp/issues](https://github.com/MahdiyarGHD/GheychiApp/issues).
+For privacy questions, open a [GitHub issue](https://github.com/neuralstring/Gheychi-Lite/issues). Leave phone numbers, message contents, and verification codes out of public issues.

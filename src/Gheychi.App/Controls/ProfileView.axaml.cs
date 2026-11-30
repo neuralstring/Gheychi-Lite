@@ -390,7 +390,7 @@ public partial class ProfileView : UserControl
         var items = new List<LinkResultItem>(links.Count);
         foreach (var link in links)
         {
-            var time = DateTimeOffset.FromUnixTimeMilliseconds(link.DateMs).LocalDateTime;
+            var time = SmsTimestamp.LocalDate(link.DateMs);
             items.Add(new LinkResultItem
             {
                 ThreadId = threadId,
@@ -448,7 +448,7 @@ public partial class ProfileView : UserControl
             if (!starredIds.Contains(rows[row].Id))
                 continue;
 
-            var time = DateTimeOffset.FromUnixTimeMilliseconds(rows[row].DateMs).LocalDateTime;
+            var time = SmsTimestamp.LocalDate(rows[row].DateMs);
             items.Add(new StarredMessageItem
             {
                 MessageId = rows[row].Id,

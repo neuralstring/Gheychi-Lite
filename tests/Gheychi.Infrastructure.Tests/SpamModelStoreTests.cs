@@ -60,6 +60,27 @@ public sealed class SpamModelStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task CancelledColdLoadCanBeRetried()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var firstOpen = true;
+        var store = new SpamModelStore(_root, name =>
+        {
+            if (firstOpen)
+            {
+                firstOpen = false;
+                cancellation.Cancel();
+            }
+
+            return Task.FromResult<Stream>(File.OpenRead(Path.Combine(BundledDirectory, name)));
+        });
+        var classifier = new MlNetSpamClassifier(store);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => classifier.ScoreAsync("fixture", cancellation.Token));
+        Assert.Equal(Bundled.Version, (await classifier.ScoreAsync("fixture"))?.ModelVersion);
+    }
+
+    [Fact]
     public async Task InstallAsync_NewerVersion_BecomesActiveAndRemovesOlder()
     {
         var classifier = new MlNetSpamClassifier(CreateStore());
@@ -170,6 +191,8 @@ public sealed class SpamModelStoreTests : IDisposable
     [Theory]
     [InlineData("../evil.mlnet")]
     [InlineData("sub/model.mlnet")]
+    [InlineData("sub\\\\model.mlnet")]
+    [InlineData("model%2fother.mlnet")]
     [InlineData("manifest.json")]
     [InlineData("")]
     public void Manifest_RejectsModelNamesThatAreNotPlainFiles(string model)
@@ -182,12 +205,13 @@ public sealed class SpamModelStoreTests : IDisposable
     [Fact]
     public void Manifest_ReadsReleaseFields_AndDefaultsToRawText()
     {
+        var checksum = new string('a', 64);
         var release = SpamModelManifest.Parse(Encoding.UTF8.GetBytes(
-            """{"version":4,"model":"spam.mlnet","textColumn":"Text","labelColumn":"Label","spamLabel":"spam","normalizer":1,"size":123,"sha256":"ab"}"""));
+            $$"""{"version":4,"model":"spam.mlnet","textColumn":"Text","labelColumn":"Label","spamLabel":"spam","normalizer":1,"size":123,"sha256":"{{checksum}}"}"""));
         var legacy = SpamModelManifest.Parse(Encoding.UTF8.GetBytes(
             """{"version":1,"model":"spam-v1.mlnet","textColumn":"t","labelColumn":"l","spamLabel":"s"}"""));
 
-        Assert.Equal((1, 123L, "ab"), (release.Normalizer, release.Size, release.Sha256));
+        Assert.Equal((1, 123L, checksum), (release.Normalizer, release.Size, release.Sha256));
         Assert.Equal((0, (long?)null, (string?)null), (legacy.Normalizer, legacy.Size, legacy.Sha256));
     }
 }

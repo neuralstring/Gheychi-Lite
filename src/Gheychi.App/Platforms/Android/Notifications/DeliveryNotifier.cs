@@ -43,8 +43,9 @@ internal static class DeliveryNotifier
             builder.SetCategory(NotificationCompat.CategoryStatus);
             builder.SetShowWhen(true);
             builder.SetAutoCancel(true);
-            // Its own group, or Android would fold it into the conversations' summary.
-            builder.SetGroup(NotificationIds.DeliveryGroupKey);
+            // Keep status alerts separate from conversation groups on Android versions that display groups.
+            if (OperatingSystem.IsAndroidVersionAtLeast(24))
+                builder.SetGroup(NotificationIds.DeliveryGroupKey);
             builder.SetContentIntent(MessageNotifier.OpenIntent(context, message.ThreadId, message.Address, name, message.SubId));
             builder.SetVisibility(NotificationCompat.VisibilityPrivate);
             builder.SetPublicVersion(new NotificationCompat.Builder(context, NotificationIds.ChannelDelivery)

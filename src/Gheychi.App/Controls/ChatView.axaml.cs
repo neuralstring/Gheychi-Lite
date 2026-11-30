@@ -68,6 +68,21 @@ public partial class ChatView : UserControl
     private static readonly Thickness BubbleRingThickness = new(1.5);
     private IBrush? _bubbleRing;
     private BoxShadows? _bubbleShadow;
+    private LinkMenu? _linkPopup;
+
+    private LinkMenu LinkPopup
+    {
+        get
+        {
+            if (_linkPopup is null)
+            {
+                _linkPopup = new LinkMenu();
+                _linkPopup.ConversationRequested += number => ConversationRequested?.Invoke(number);
+                LinkPopupHost.Children.Add(_linkPopup);
+            }
+            return _linkPopup;
+        }
+    }
 
     private readonly IBlockedSenders? _blocked;
     private readonly IThreadSettings? _threadSettings;
@@ -89,10 +104,7 @@ public partial class ChatView : UserControl
         DataContext = initialVm;
 
         _blocked = IPlatformApplication.Current?.Services.GetService<IBlockedSenders>();
-        if (_blocked is not null)
-            _blocked.Changed += (_, _) => MainThread.BeginInvokeOnMainThread(RefreshBlocked);
         _threadSettings = IPlatformApplication.Current?.Services.GetService<IThreadSettings>();
-        PreferencesThreadSettings.SnoozeChanged += id => MainThread.BeginInvokeOnMainThread(() => RefreshHeaderMute(id));
 
         SimDigit.RenderTransform = new TranslateTransform(0, AppFonts.BadgeDigitOffsetY + 1.4);
         TextInputOptions.SetReturnKeyType(SearchEntry, TextInputReturnKeyType.Search);
@@ -144,6 +156,10 @@ public partial class ChatView : UserControl
     }
 
     public event Func<Task>? BackRequested;
+
+    private void OnBlockedSendersChanged(object? sender, EventArgs args) => MainThread.BeginInvokeOnMainThread(RefreshBlocked);
+
+    private void OnSnoozeChanged(long id) => MainThread.BeginInvokeOnMainThread(() => RefreshHeaderMute(id));
 
     public bool IsChatOpen => true;
 
@@ -376,7 +392,7 @@ public partial class ChatView : UserControl
         _pressPointer = null;
         _pressMoved = true;
         HeaderMenuOverlay.IsVisible = false;
-        LinkPopup.Hide();
+        _linkPopup?.Hide();
         CloseSearch();
         Vm?.ExitSelectionMode();
         DetachLiveUpdates();
@@ -419,7 +435,7 @@ public partial class ChatView : UserControl
         SelectionOverlay.IsVisible = false;
         MessageInfoModal.IsVisible = false;
         HeaderMenuOverlay.IsVisible = false;
-        LinkPopup.Hide();
+        _linkPopup?.Hide();
         CloseEmojiPanel();
         Vm?.ExitSelectionMode();
     }
@@ -748,13 +764,6 @@ public partial class ChatView : UserControl
                     RetryReaction(vm, message);
                 break;
 
-            case "copycode":
-                if (vm.IsSelectionMode)
-                    vm.ToggleMessageSelection(message);
-                else
-                    CopyCode(message);
-                break;
-
             case "bubble":
                 if (vm.IsSelectionMode)
                     vm.ToggleMessageSelection(message);
@@ -851,6 +860,20 @@ public partial class ChatView : UserControl
         }
 
         return null;
+    }
+
+    private void OnCopyCodeClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_holdFired || _stoppedFling || Vm is not { } vm || (sender as Control)?.DataContext is not ChatMessage message)
+            return;
+
+        if (IsTextSelected)
+            CloseTextSelection();
+        else if (vm.IsSelectionMode)
+            vm.ToggleMessageSelection(message);
+        else
+            CopyCode(message);
+        e.Handled = true;
     }
 
     // The pill under a new message: the code is on the clipboard, and the pill says so for a moment.
@@ -993,7 +1016,8 @@ public partial class ChatView : UserControl
         ContextActionMenu.HorizontalAlignment = side;
 
         CopyUrlActionRow.IsVisible = msg.HasUrl;
-        MenuReportRow.IsVisible = global::Gheychi.App.AppBuildFeatures.FeedbackAndSpamReportingEnabled && !msg.IsOutgoing;
+        MenuReportRow.IsVisible = global::Gheychi.App.AppBuildFeatures.FeedbackAndSpamReportingEnabled && !msg.IsOutgoing
+            && !ProtectedSmsSender.Matches(Vm?.Thread.Phone);
 
         // A message still in the send delay is not stored yet: only copying makes sense.
         var stored = !msg.IsHeld;
@@ -1233,11 +1257,12 @@ public partial class ChatView : UserControl
 
     private async void OnMenuReportTapped(object? sender, TappedEventArgs e)
     {
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
         var msg = _targetMessage;
+        var address = Vm?.Thread.Phone;
         await DismissSelectionOverlayAsync();
-        if (msg is not null)
-            await SpamReport.SubmitAsync(msg.Body, isSpam: true);
+        if (msg is not null && address is not null)
+            await SpamReport.SubmitAsync(address, msg.Body, isSpam: true);
 #endif
     }
 
@@ -1312,9 +1337,9 @@ public partial class ChatView : UserControl
             return true;
         }
 
-        if (LinkPopup.IsOpen)
+        if (_linkPopup is { IsOpen: true } popup)
         {
-            LinkPopup.Hide();
+            popup.Hide();
             return true;
         }
 

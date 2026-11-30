@@ -1,121 +1,39 @@
-<p align="center">
-  <img src="design/gheychi-icon.svg" width="120" alt="Gheychi">
-</p>
+# Gheychi Lite
 
-<h1 align="center">Gheychi</h1>
+[فارسی](README.md) · [Download](https://github.com/neuralstring/Gheychi-Lite/releases/latest) · [Privacy](PRIVACY.md)
 
-<p align="center">
-  <b>Your SMS inbox without the noise.</b><br>
-  Spam is caught and set aside right here, on your phone.
-</p>
+Gheychi Lite is an open-source SMS app for **Android 6.0 (API 23) and newer**. It opens to a lightweight Android inbox and sorts spam on your phone. It's a fork of [Gheychi by MahdiyarGHD](https://github.com/MahdiyarGHD/GheychiApp).
 
-<p align="center">
-  <a href="README.md">فارسی</a> ·
-  <a href="https://github.com/MahdiyarGHD/GheychiApp/releases/latest">Download the latest release</a> ·
-  <a href="https://github.com/MahdiyarGHD/sms-spam-dataset">Dataset &amp; model</a> ·
-  <a href="PRIVACY.md">Privacy Policy</a>
-</p>
+## Install
 
-<p align="center">
-  <img src="design/badges/android.svg" alt="Android 7.0+">
-  <img src="design/badges/avalonia.svg" alt="Avalonia 12">
-  <img src="design/badges/mlnet.svg" alt="ML.NET on-device">
-  <a href="LICENSE"><img src="design/badges/license.svg" alt="License: GPL-3.0"></a>
-</p>
+1. Download a signed APK from [GitHub Releases](https://github.com/neuralstring/Gheychi-Lite/releases/latest). Choose `armeabi-v7a` for a 32-bit ARM phone or `arm64-v8a` for a 64-bit ARM phone. If you're unsure on an older ARM phone, try `armeabi-v7a` first.
+2. Open the APK, install it, and select **Gheychi Lite** as Android's default SMS app. You can change the default later in Android settings.
+3. For updates, download the newer APK from GitHub Releases and install it over your existing copy.
 
----
+You can install Lite alongside the original. Android allows one default SMS app at a time. Both apps use Android's SMS history. Each keeps its own settings, drafts, and messages moved to Spam or Trash. Restore any of those messages you want to keep before uninstalling either app.
 
-## Why Gheychi?
+## What's different
 
-Every day brings a pile of ads, lotteries and unwanted texts. Each one buzzes with its own notification, pulls your attention away and breaks your focus, and the messages that matter get lost between them.
+- **Startup and scrolling.** The inbox uses native Android views. It reads the SMS database in the background and reuses inbox rows as you scroll. Chats load older messages in batches. Search, new messages, and Spam open in the same interface. Use **Full UI** for the Avalonia settings and tools, such as scheduled messages and spam settings.
+- **Chats and notifications.** Tap a message notification to open its conversation in the lightweight interface. Chats show each message's SIM and use the most recent incoming SIM for replies by default. The conversation's **Spam** button shows its unread spam count. **Copy code** copies a detected verification code and changes to **Copied**.
+- **Dates and message status.** The inbox, chats, search, and Spam show Solar Hijri and Gregorian dates together. This fork also fixes send-status updates that could stay pending and notification handling on Android 6.
+- **Spam filtering.** Recognizable discount codes can bypass the spam model. Offers tied to installment payments or pay-later services can still be scored. Classification uses the public model from [MahdiyarGHD/sms-spam-dataset](https://github.com/MahdiyarGHD/sms-spam-dataset) and runs on your device.
 
-Gheychi ("scissors" in Persian) is a full SMS app for Android that recognises these messages with a machine-learning model **running on the phone itself** and quietly moves them to a Spam tab. No notification, no sound. Your messages are never sent to a server to be checked.
+## Build from source
 
-## ✂️ Key features
+Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), the Android workload, Android SDK, and JDK 17.
 
-### On-device spam detection
-- An ML.NET model that runs fully offline on the phone.
-- Spam never notifies or makes a sound, so it never breaks your focus.
-- Three sensitivity levels (relaxed, balanced, strict) with an adjustable threshold.
-- Saved contacts are never checked; any other sender can be marked as trusted.
-- Old spam is cleared automatically after a period you choose.
-- The detection model updates from inside the app, without installing a new version.
-- A quiet daily summary ("X spam caught today") at a time you pick; tapping it opens the Spam tab.
-- Spam analytics: counts over several periods, a 14-day chart, confidence, accuracy and top senders.
-- Report a wrong call ("spam" / "not spam") and edit the text before it is sent, so anything personal can be taken out.
-
-### A complete SMS app
-- Full **multi-SIM** support: the receiving SIM on each message, a default SIM, and a fixed SIM per conversation.
-- Emoji reactions, compatible with iPhone and Google Messages reactions.
-- Archive conversations with a horizontal swipe.
-- Fast search with filters for unread, starred, known, unknown, links and places, plus voice search.
-- A profile for each conversation with its shared links, notification and SIM settings.
-- Snooze a conversation (1 hour, 8 hours, until tomorrow morning, 1 week, or until turned back on).
-- Pin conversations to the top of the inbox and reorder them by dragging.
-- One-time codes are detected in messages, with a "Copy code" button in the chat and on the notification. A bank's dynamic password can be copied automatically (off by default).
-- Deleted messages go to a Trash, where they can be restored.
-- An optional notification when a sent message is delivered or fails.
-- Reply straight from the notification, and hide message content on the lock screen.
-- **Folders** as tabs above the inbox, with an unread count on each (99+ beyond that). Make your own with a name and an icon, or add smart ones: Unread, Contacts, Unknown, Senders, Codes, Failed, Drafts and Pinned.
-- **Schedule a message** for a date and time (long-press the send button), and an optional **send delay** with Undo so a slip can be stopped before it goes out.
-
-### Design
-- A fully **Persian right-to-left** interface, and English.
-- **Material You** colours on Android 12 and later, next to the built-in accent colours.
-- On a Persian phone the app is named قیچی, and Latin text keeps its own font inside the Persian interface.
-- Built to feel smooth: full AOT compilation, incremental loading and native animations.
-
-## 🧠 Model & dataset
-
-The spam model is trained in a separate repository, [sms-spam-dataset](https://github.com/MahdiyarGHD/sms-spam-dataset). The SMS dataset, the training code and every model version are published there, and Gheychi downloads new models from it.
-
-Reports sent from the app help improve the dataset and future versions of the model.
-
-## 🔒 Privacy
-
-- Spam detection happens entirely on the phone; message text is never sent anywhere to be checked.
-- Text leaves the phone only when you report a message yourself, after you have seen and edited it.
-- Checking for spam model updates (and app updates in GitHub APK builds) only reads public GitHub files.
-- See the full [Privacy Policy & Data Safety](PRIVACY.md) document for details.
-
-## 📲 Install
-
-- **Requires** Android 7.0 or newer.
-- Download `Gheychi-x.y.z.apk` from the [releases page](https://github.com/MahdiyarGHD/GheychiApp/releases/latest) and install it; it runs on any phone. The smaller APKs each target one processor type: `arm64-v8a` for most phones, `armeabi-v7a` for older ones.
-- On first launch, set Gheychi as the default SMS app: Android lets only the default SMS app receive and manage messages.
-- New versions are checked for automatically once a day.
-
-## 🛠️ Building from source
-
-Requirements: .NET 10 SDK and the Android workload (`dotnet workload install android`) and a JDK 17.
-
-```bash
-git clone https://github.com/MahdiyarGHD/GheychiApp.git
-cd GheychiApp
-dotnet build src/Gheychi.App/Gheychi.App.csproj -c Release -f net10.0-android
+```sh
+dotnet workload install android
+dotnet build src/Gheychi.App -c Release -r android-arm -p:AndroidPackageFormats=apk
+dotnet test tests/Gheychi.Core.Tests -c Release
+dotnet test tests/Gheychi.Infrastructure.Tests -c Release
 ```
 
-The spam model is not kept in the repository. The first build downloads its latest version from the [sms-spam-dataset](https://github.com/MahdiyarGHD/sms-spam-dataset) repository.
+Use `-r android-arm64` for 64-bit ARM. The first build downloads the public v9 spam model and checks its SHA-256 checksum. The SDK signs local builds with a development key by default. The published APKs use the Gheychi Lite release key.
 
-Running the tests:
+The Android 6 build uses [Avalonia 12.1.3](https://github.com/AvaloniaUI/Avalonia/tree/8eeda4f6f546165b3f72e63c9f42247abb306905) with a [compatibility patch](build/Android6/Avalonia-12.1.3-Android6.patch) for Android 6's frame callbacks.
 
-```bash
-dotnet test tests/Gheychi.Core.Tests
-```
+## Credits and license
 
-## 🧩 Project layout
-
-| Folder | What's in it |
-|---|---|
-| `src/Gheychi.App` | The Avalonia app: pages, controls and Android-specific code |
-| `src/Gheychi.Core` | Platform-independent logic: spam decisions, search, dates, notifications and updates |
-| `src/Gheychi.Infrastructure` | The ML.NET model, SQLite storage, update sources and reports |
-| `tests/` | Unit tests for Core and Infrastructure |
-
-## 📄 License
-
-Copyright © 2026 MahdiyarGHD. Gheychi is free software under the [GNU General Public License v3.0](LICENSE): you can use, study, change and share it, but any copy or modified version you distribute must stay open source, with its source code, under the same license.
-
----
-
-<p align="center">Made with 💚 for a calmer inbox</p>
+The original Gheychi is copyright © 2026 MahdiyarGHD. NeuralString publishes Gheychi Lite under the [GNU General Public License v3.0](LICENSE). The Lite changes described above were published on 2026-11-30.

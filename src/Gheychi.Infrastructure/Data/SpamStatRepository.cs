@@ -15,7 +15,7 @@ public sealed class SpamStatRepository : ISpamStatsRepository
         if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
             Directory.CreateDirectory(dir);
 
-        _db = new SQLiteAsyncConnection(databasePath, SQLiteOpenFlags.ReadWrite | SQLiteOpenFlags.Create | SQLiteOpenFlags.FullMutex);
+        _db = LocalDatabase.Connect(databasePath);
     }
 
     private async Task EnsureInitializedAsync()

@@ -6,7 +6,7 @@ namespace Gheychi.Infrastructure.Updates;
 /// <summary>The app's GitHub releases, published by the release workflow.</summary>
 public sealed class GitHubAppReleaseSource : IAppReleaseSource
 {
-    public const string Repository = "MahdiyarGHD/GheychiApp";
+    public const string Repository = "neuralstring/Gheychi-Lite-Lite";
 
     // The releases feed rather than the GitHub API, which limits unauthenticated clients to 60 requests an hour per IP.
     // It lists candidates as well; which is which is read from the tag.
@@ -91,14 +91,14 @@ public sealed class GitHubAppReleaseSource : IAppReleaseSource
     }
 
     /// <summary>
-    /// An APK the release workflow attaches: "Gheychi-{version}.apk", the universal one that installs on every ABI,
-    /// or "Gheychi-{version}-{abi}.apk", the version being the tag without a leading "v".
+    /// An APK the release workflow attaches: "Gheychi-Lite-{version}.apk", the universal one that installs on every ABI,
+    /// or "Gheychi-Lite-{version}-{abi}.apk", the version being the tag without a leading "v".
     /// A direct link, so the browser downloads it instead of showing the release page.
     /// </summary>
     public static string ApkUrl(string tag, string? abi = null)
     {
         var version = tag.StartsWith('v') ? tag[1..] : tag;
-        var name = abi is null ? $"Gheychi-{version}.apk" : $"Gheychi-{version}-{abi}.apk";
+        var name = abi is null ? $"Gheychi-Lite-{version}.apk" : $"Gheychi-Lite-{version}-{abi}.apk";
         return $"https://github.com/{Repository}/releases/download/{Uri.EscapeDataString(tag)}/{Uri.EscapeDataString(name)}";
     }
 }

@@ -11,6 +11,7 @@ using Android.Telephony;
 using AndroidX.Core.App;
 using AndroidX.Core.Content;
 using Gheychi.App.Platforms.Android.Notifications;
+using Gheychi.App.Services;
 using Gheychi.Core.Models;
 using Gheychi.Core.Services;
 using Gheychi.Core.Spam;
@@ -120,12 +121,12 @@ public sealed class AndroidSmsService : ISmsService
     }
 
     public Task<IReadOnlyList<SmsThread>> GetThreadsAsync(CancellationToken cancellationToken = default) =>
-        Task.Run<IReadOnlyList<SmsThread>>(() =>
+        Task.Run<IReadOnlyList<SmsThread>>(async () =>
         {
             var context = Platform.AppContext;
             var contactsTask = Task.Run(() => LoadContacts(context), cancellationToken);
             var canonicalAddresses = LoadCanonicalAddresses(context);
-            var contactMap = contactsTask.GetAwaiter().GetResult();
+            var contactMap = await contactsTask.ConfigureAwait(false);
 
             var convUri = global::Android.Net.Uri.Parse("content://mms-sms/conversations?simple=true");
             if (convUri != null)
@@ -147,14 +148,14 @@ public sealed class AndroidSmsService : ISmsService
                         var idCol = cursor.GetColumnIndex("_id");
                         var dateCol = cursor.GetColumnIndex("date");
                         var countCol = cursor.GetColumnIndex("message_count");
-                        var unreadCol = cursor.GetColumnIndex("unread_count");
                         var recipCol = cursor.GetColumnIndex("recipient_ids");
                         var snippetCol = cursor.GetColumnIndex("snippet");
                         var simCol = cursor.GetColumnIndex("last_sim_id");
                         var errorCol = cursor.GetColumnIndex("error");
-                        var stats = unreadCol < 0 || simCol < 0
-                            ? ReadThreadStats(context, cancellationToken)
-                            : null;
+                        // Vendor summaries also count MMS and can retain stale unread state. The chat and
+                        // mark-read operation both use incoming rows in the SMS provider.
+                        var unreadByThread = ReadUnreadSmsCounts(context, cancellationToken);
+                        var stats = simCol < 0 ? ReadThreadStats(context, cancellationToken) : null;
 
                         var list = new List<SmsThread>(cursor.Count);
                         while (cursor.MoveToNext())
@@ -170,10 +171,10 @@ public sealed class AndroidSmsService : ISmsService
                             var snippet = snippetCol >= 0 ? cursor.GetString(snippetCol) ?? string.Empty : string.Empty;
                             var hasFailed = errorCol >= 0 && cursor.GetInt(errorCol) != 0;
                             var threadStats = stats is not null && stats.TryGetValue(threadId, out var s) ? s : default;
-                            var unreadCount = unreadCol >= 0 ? cursor.GetInt(unreadCol) : threadStats.Unread;
+                            var unreadCount = unreadByThread.GetValueOrDefault(threadId);
                             var subId = simCol >= 0
                                 ? (cursor.IsNull(simCol) ? 1 : cursor.GetInt(simCol))
-                                : threadStats.SubId ?? 1;
+                                : threadStats ?? 1;
 
                             // A thread opened for a new conversation has no messages until the first send.
                             if (countCol >= 0 && msgCount <= 0)
@@ -202,7 +203,7 @@ public sealed class AndroidSmsService : ISmsService
                                 address,
                                 contactName,
                                 snippet,
-                                DateTimeOffset.FromUnixTimeMilliseconds(dateMs).LocalDateTime,
+                                SmsTimestamp.LocalDate(dateMs),
                                 msgCount,
                                 unreadCount,
                                 hasFailed,
@@ -226,13 +227,29 @@ public sealed class AndroidSmsService : ISmsService
             return GetThreadsLegacy(context, contactMap, cancellationToken);
         }, cancellationToken);
 
-    /// <summary>
-    /// Per conversation, the unread incoming SMS and the SIM of the newest message: what the threads table of an AOSP
-    /// provider lacks. One pass over four small columns of the SMS table.
-    /// </summary>
-    private static Dictionary<long, (int Unread, int? SubId)> ReadThreadStats(Context context, CancellationToken cancellationToken)
+    private static Dictionary<long, int> ReadUnreadSmsCounts(Context context, CancellationToken cancellationToken)
     {
-        var stats = new Dictionary<long, (int Unread, int? SubId)>();
+        var counts = new Dictionary<long, int>();
+        var uri = Telephony.Sms.ContentUri;
+        if (uri is null)
+            return counts;
+
+        using var rows = context.ContentResolver?.Query(uri, ["thread_id"], "type = 1 AND read = 0", null, null);
+        while (rows is not null && rows.MoveToNext())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var thread = rows.GetLong(0);
+            counts[thread] = counts.GetValueOrDefault(thread) + 1;
+        }
+        return counts;
+    }
+
+    /// <summary>
+    /// SIM of the newest SMS in each conversation, for providers without a last-SIM summary column.
+    /// </summary>
+    private static Dictionary<long, int?> ReadThreadStats(Context context, CancellationToken cancellationToken)
+    {
+        var stats = new Dictionary<long, int?>();
         var smsUri = Telephony.Sms.ContentUri;
         if (smsUri == null)
             return stats;
@@ -241,7 +258,7 @@ public sealed class AndroidSmsService : ISmsService
         {
             using var cursor = context.ContentResolver?.Query(
                 smsUri,
-                [Telephony.Sms.InterfaceConsts.ThreadId, Telephony.Sms.InterfaceConsts.Read, Telephony.Sms.InterfaceConsts.Type, "sub_id"],
+                [Telephony.Sms.InterfaceConsts.ThreadId, "sub_id"],
                 null,
                 null,
                 "date DESC");
@@ -249,8 +266,6 @@ public sealed class AndroidSmsService : ISmsService
                 return stats;
 
             var threadCol = cursor.GetColumnIndex(Telephony.Sms.InterfaceConsts.ThreadId);
-            var readCol = cursor.GetColumnIndex(Telephony.Sms.InterfaceConsts.Read);
-            var typeCol = cursor.GetColumnIndex(Telephony.Sms.InterfaceConsts.Type);
             var subIdCol = cursor.GetColumnIndex("sub_id");
 
             while (cursor.MoveToNext())
@@ -261,18 +276,8 @@ public sealed class AndroidSmsService : ISmsService
                 if (threadId <= 0)
                     continue;
 
-                var unread = readCol >= 0 && cursor.GetInt(readCol) == 0
-                    && typeCol >= 0 && cursor.GetInt(typeCol) == (int)SmsMessageType.Inbox;
-                if (stats.TryGetValue(threadId, out var known))
-                {
-                    if (unread)
-                        stats[threadId] = known with { Unread = known.Unread + 1 };
-                }
-                else
-                {
-                    var subId = subIdCol >= 0 && !cursor.IsNull(subIdCol) ? cursor.GetInt(subIdCol) : (int?)null;
-                    stats[threadId] = (unread ? 1 : 0, subId);
-                }
+                var subId = subIdCol >= 0 && !cursor.IsNull(subIdCol) ? cursor.GetInt(subIdCol) : (int?)null;
+                stats.TryAdd(threadId, subId);
             }
         }
         catch (System.OperationCanceledException)
@@ -338,7 +343,7 @@ public sealed class AndroidSmsService : ISmsService
                         ThreadId = threadId,
                         Address = address,
                         Snippet = body,
-                        Timestamp = DateTimeOffset.FromUnixTimeMilliseconds(dateMs).LocalDateTime,
+                        Timestamp = SmsTimestamp.LocalDate(dateMs),
                         TotalCount = 1,
                         UnreadCount = (read == 0 && type == (int)SmsMessageType.Inbox) ? 1 : 0,
                         HasFailed = SmsStatusHelper.HasFailed(type, status),
@@ -512,7 +517,7 @@ public sealed class AndroidSmsService : ISmsService
 
                 var hasMatch = matches.TryGetValue(threadId, out var match);
                 var newest = match?.Newest;
-                var timestamp = hasMatch ? DateTimeOffset.FromUnixTimeMilliseconds(newest!.Value.DateMs).LocalDateTime : thread.Timestamp;
+                var timestamp = hasMatch ? SmsTimestamp.LocalDate(newest!.Value.DateMs) : thread.Timestamp;
 
                 results.Add(new SearchResultChat(
                     threadId,
@@ -588,7 +593,7 @@ public sealed class AndroidSmsService : ISmsService
                     chatByThread[row.ThreadId] = chat;
                 }
 
-                var timestamp = DateTimeOffset.FromUnixTimeMilliseconds(row.DateMs).LocalDateTime;
+                var timestamp = SmsTimestamp.LocalDate(row.DateMs);
                 foreach (var item in linkRow.Items)
                 {
                     if (variants.Count > 0 &&
@@ -913,7 +918,7 @@ public sealed class AndroidSmsService : ISmsService
             row.Address,
             contactName,
             row.Body,
-            DateTimeOffset.FromUnixTimeMilliseconds(row.DateMs).LocalDateTime,
+            SmsTimestamp.LocalDate(row.DateMs),
             1,
             row.IsRead ? 0 : 1,
             false,
@@ -1028,7 +1033,7 @@ public sealed class AndroidSmsService : ISmsService
     }
 
     public Task<IReadOnlyList<SmsMessage>> GetMessagesAsync(long threadId, int? limit = null, int offset = 0, CancellationToken cancellationToken = default) =>
-        Task.Run<IReadOnlyList<SmsMessage>>(() =>
+        Task.Run<IReadOnlyList<SmsMessage>>(async () =>
         {
             var context = Platform.AppContext;
             var smsUri = Telephony.Sms.ContentUri;
@@ -1091,7 +1096,7 @@ public sealed class AndroidSmsService : ISmsService
                         threadId,
                         address,
                         body,
-                        DateTimeOffset.FromUnixTimeMilliseconds(dateMs).LocalDateTime,
+                        SmsTimestamp.LocalDate(dateMs),
                         isOutgoing,
                         isDelivered,
                         hasFailed,
@@ -1105,7 +1110,7 @@ public sealed class AndroidSmsService : ISmsService
                 {
                     try
                     {
-                        var metaMap = _metadataRepo.GetForMessagesAsync(messages.Select(m => m.Id)).GetAwaiter().GetResult();
+                        var metaMap = await _metadataRepo.GetForMessagesAsync(messages.Select(m => m.Id)).ConfigureAwait(false);
                         for (var i = 0; i < messages.Count; i++)
                         {
                             var msg = messages[i];
@@ -1220,7 +1225,7 @@ public sealed class AndroidSmsService : ISmsService
                     threadId,
                     cursor.GetString(addressCol) ?? string.Empty,
                     cursor.GetString(bodyCol) ?? string.Empty,
-                    DateTimeOffset.FromUnixTimeMilliseconds(cursor.GetLong(dateCol)).LocalDateTime,
+                    SmsTimestamp.LocalDate(cursor.GetLong(dateCol)),
                     SmsStatusHelper.IsOutgoingType(cursor.GetInt(typeCol)),
                     false,
                     false,
@@ -1304,8 +1309,23 @@ public sealed class AndroidSmsService : ISmsService
         }
     }
 
-    /// <summary>Moves a stored outgoing row to its final state. <paramref name="onlyIfPending"/> leaves rows that already failed alone.</summary>
-    internal static void UpdateOutgoingState(Context context, long rowId, bool ok, bool onlyIfPending = false)
+    // Legacy callbacks did not carry an attempt identifier. They may update only a row that
+    // has not been retried by the current version.
+    // Android binds selectionArgs as text, and COALESCE has no SQLite column affinity.
+    private const string OutgoingAttempt = "COALESCE(date_sent, 0) = CAST(? AS INTEGER)";
+
+    internal static bool IsCurrentOutgoingAttempt(Context context, long rowId, long attemptMillis)
+    {
+        if (Telephony.Sms.ContentUri is not { } smsUri)
+            return false;
+        using var row = context.ContentResolver?.Query(smsUri, ["_id"],
+            $"_id = ? AND {OutgoingAttempt} AND type IN ({(int)SmsMessageType.Outbox}, {(int)SmsMessageType.Sent}, {(int)SmsMessageType.Failed})",
+            [ToProviderId(rowId), ToProviderId(attemptMillis)], null);
+        return row?.MoveToFirst() == true;
+    }
+
+    /// <summary>Moves the current attempt out of the outbox when the radio confirms or rejects it.</summary>
+    internal static void UpdateOutgoingState(Context context, long rowId, bool ok, long attemptMillis)
     {
         try
         {
@@ -1313,18 +1333,21 @@ public sealed class AndroidSmsService : ISmsService
             if (smsUri == null)
                 return;
 
-            var values = new ContentValues();
+            using var values = new ContentValues();
             values.Put(Telephony.Sms.InterfaceConsts.Type, ok ? (int)SmsMessageType.Sent : (int)SmsMessageType.Failed);
-            // Accepted by the carrier is not delivered: the row waits (Pending) for the delivery report.
-            values.Put(Telephony.Sms.InterfaceConsts.Status, ok ? SmsStatusHelper.StatusPending : SmsStatusHelper.StatusFailed);
+            if (!ok)
+                values.Put(Telephony.Sms.InterfaceConsts.Status, SmsStatusHelper.StatusFailed);
 
-            var where = onlyIfPending
-                ? $"{Telephony.Sms.InterfaceConsts.Id} = ? AND {Telephony.Sms.InterfaceConsts.Type} = {(int)SmsMessageType.Outbox}"
-                : $"{Telephony.Sms.InterfaceConsts.Id} = ?";
-            context.ContentResolver?.Update(smsUri, values, where, [rowId.ToString()]);
+            var updated = context.ContentResolver?.Update(smsUri, values,
+                $"_id = ? AND {OutgoingAttempt} AND type = {(int)SmsMessageType.Outbox}",
+                [ToProviderId(rowId), ToProviderId(attemptMillis)]) ?? 0;
+            if (updated == 0)
+                return;
         }
-        catch (Exception)
+        catch (Exception failure)
         {
+            global::Android.Util.Log.Warn(SmsSendTracker.LogTag, $"Could not store send result: {failure.GetType().Name}");
+            return;
         }
 
         InvalidateSearchCaches();
@@ -1368,11 +1391,11 @@ public sealed class AndroidSmsService : ISmsService
         }
     }
 
-    public async Task<long> RestoreIncomingAsync(string address, string body, DateTime timestamp, int subId, bool read = true)
+    public async Task<long> RestoreIncomingAsync(string address, string body, DateTime timestamp, int subId, bool read = true, long sentMillis = 0)
     {
         var context = Platform.AppContext;
         var millis = new DateTimeOffset(timestamp).ToUnixTimeMilliseconds();
-        var threadId = await Task.Run(() => IncomingSmsHandler.Store(context, address, body, millis, subId, read));
+        var threadId = await Task.Run(() => IncomingSmsHandler.Store(context, address, body, millis, subId, read, sentMillis));
         if (threadId > 0)
         {
             InvalidateSearchCaches();
@@ -1390,7 +1413,8 @@ public sealed class AndroidSmsService : ISmsService
             foreach (var message in messages)
             {
                 var millis = new DateTimeOffset(message.Timestamp).ToUnixTimeMilliseconds();
-                if (IncomingSmsHandler.Store(context, message.Address, message.Body, millis, message.SubId, read: !message.Unread) > 0)
+                if (IncomingSmsHandler.Store(context, message.Address, message.Body, millis, message.SubId,
+                        read: !message.Unread, sentMillis: message.SentMillis) > 0)
                     stored.Add(message.Id);
             }
 
@@ -1412,10 +1436,11 @@ public sealed class AndroidSmsService : ISmsService
             using var cursor = context.ContentResolver?.Query(
                 smsUri,
                 [Telephony.Sms.InterfaceConsts.Id, Telephony.Sms.InterfaceConsts.ThreadId, Telephony.Sms.InterfaceConsts.Address,
-                    Telephony.Sms.InterfaceConsts.Body, Telephony.Sms.InterfaceConsts.Date, Telephony.Sms.InterfaceConsts.Read, "sub_id"],
+                    Telephony.Sms.InterfaceConsts.Body, Telephony.Sms.InterfaceConsts.Date, Telephony.Sms.InterfaceConsts.Read, "sub_id",
+                    Telephony.Sms.InterfaceConsts.DateSent],
                 $"{Telephony.Sms.InterfaceConsts.Type} = {(int)SmsMessageType.Inbox} AND {Telephony.Sms.InterfaceConsts.Locked} = 0",
                 null,
-                $"{Telephony.Sms.InterfaceConsts.Date} DESC");
+                NewestFirst);
             if (cursor == null)
                 return list;
 
@@ -1424,6 +1449,9 @@ public sealed class AndroidSmsService : ISmsService
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var address = cursor.GetString(2) ?? string.Empty;
+                if (ProtectedSmsSender.Matches(address))
+                    continue;
+
                 var fromContact = PhoneNumberNormalizer.ToContactKey(address) is { } key && contacts.ContainsKey(key);
                 list.Add(new ReceivedSms(
                     cursor.GetLong(0),
@@ -1433,20 +1461,22 @@ public sealed class AndroidSmsService : ISmsService
                     cursor.GetLong(4),
                     subCol >= 0 && !cursor.IsNull(subCol) ? cursor.GetInt(subCol) : 0,
                     Unread: cursor.GetInt(5) == 0,
-                    fromContact));
+                    fromContact,
+                    SentMillis: cursor.IsNull(7) ? 0 : cursor.GetLong(7)));
             }
 
             return list;
         }, cancellationToken);
 
-    public Task<IReadOnlyList<long>> RemoveReceivedAsync(IReadOnlyList<ReceivedSms> messages, CancellationToken cancellationToken = default) =>
-        Task.Run<IReadOnlyList<long>>(async () =>
+    public Task<SpamRemovalResult> RemoveReceivedAsync(IReadOnlyList<ReceivedSms> messages, CancellationToken cancellationToken = default) =>
+        Task.Run(async () =>
         {
             var context = Platform.AppContext;
             var smsUri = Telephony.Sms.ContentUri;
             var removed = new List<long>();
+            var uncertain = new List<long>();
             if (smsUri == null || context.ContentResolver is not { } resolver)
-                return removed;
+                return new SpamRemovalResult(removed, uncertain);
 
             // The row must still be the one the user approved: an id the provider reused, or a message edited or locked
             // since the scan, is left alone.
@@ -1456,6 +1486,8 @@ public sealed class AndroidSmsService : ISmsService
             foreach (var message in messages)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (ProtectedSmsSender.Matches(message.Address))
+                    continue;
                 try
                 {
                     var args = new[] { message.Id.ToString(CultureInfo.InvariantCulture), message.DateMillis.ToString(CultureInfo.InvariantCulture), message.Address, message.Body, message.Unread ? "0" : "1" };
@@ -1464,7 +1496,9 @@ public sealed class AndroidSmsService : ISmsService
                 }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Debug.WriteLine($"Removing a scanned message failed: {ex}");
+                    // The provider can commit before the Binder call fails. Preserve the copy.
+                    uncertain.Add(message.Id);
+                    System.Diagnostics.Debug.WriteLine($"Removing a scanned SMS failed: {ex.GetType().Name}");
                 }
             }
 
@@ -1475,18 +1509,18 @@ public sealed class AndroidSmsService : ISmsService
                 InvalidateSearchCaches();
             }
 
-            return removed;
+            return new SpamRemovalResult(removed, uncertain);
         }, cancellationToken);
 
     /// <summary>A delivery report confirmed the message reached the phone.</summary>
-    internal static void MarkDelivered(Context context, long rowId) =>
-        ApplyReport(context, rowId, SmsStatusHelper.StatusComplete, delivered: true);
+    internal static void MarkDelivered(Context context, long rowId, long attemptMillis) =>
+        ApplyReport(context, rowId, attemptMillis, SmsStatusHelper.StatusComplete, delivered: true);
 
     /// <summary>A delivery report said the carrier gave up: the message never reached the phone.</summary>
-    internal static void MarkDeliveryFailed(Context context, long rowId) =>
-        ApplyReport(context, rowId, SmsStatusHelper.StatusFailed, delivered: false);
+    internal static void MarkDeliveryFailed(Context context, long rowId, long attemptMillis) =>
+        ApplyReport(context, rowId, attemptMillis, SmsStatusHelper.StatusFailed, delivered: false);
 
-    private static void ApplyReport(Context context, long rowId, int status, bool delivered)
+    private static void ApplyReport(Context context, long rowId, long attemptMillis, int status, bool delivered)
     {
         try
         {
@@ -1494,22 +1528,23 @@ public sealed class AndroidSmsService : ISmsService
             if (smsUri == null)
                 return;
 
-            var values = new ContentValues();
+            using var values = new ContentValues();
             values.Put(Telephony.Sms.InterfaceConsts.Status, status);
+            if (delivered)
+                values.Put(Telephony.Sms.InterfaceConsts.Type, (int)SmsMessageType.Sent);
             // Only a sent message not already settled the same way: a report that arrives twice (the carrier repeats
             // them) must neither notify twice nor undo a delivery.
             var column = Telephony.Sms.InterfaceConsts.Status;
-            var unsettled = delivered
-                ? $"({column} IS NULL OR {column} <> {SmsStatusHelper.StatusComplete})"
-                : $"({column} IS NULL OR {column} NOT IN ({SmsStatusHelper.StatusComplete}, {SmsStatusHelper.StatusFailed}))";
+            var unsettled = $"({column} IS NULL OR {column} NOT IN ({SmsStatusHelper.StatusComplete}, {SmsStatusHelper.StatusFailed}))";
             var updated = context.ContentResolver?.Update(smsUri, values,
-                $"{Telephony.Sms.InterfaceConsts.Id} = ? AND {Telephony.Sms.InterfaceConsts.Type} = {(int)SmsMessageType.Sent} AND {unsettled}",
-                [rowId.ToString()]) ?? 0;
+                $"_id = ? AND {OutgoingAttempt} AND type IN ({(int)SmsMessageType.Outbox}, {(int)SmsMessageType.Sent}) AND {unsettled}",
+                [ToProviderId(rowId), ToProviderId(attemptMillis)]) ?? 0;
             if (updated == 0)
                 return;
         }
-        catch (Exception)
+        catch (Exception failure)
         {
+            global::Android.Util.Log.Warn(SmsSendTracker.LogTag, $"Could not store delivery result: {failure.GetType().Name}");
             return;
         }
 
@@ -1523,28 +1558,32 @@ public sealed class AndroidSmsService : ISmsService
         DeliveryNotifier.Show(context, rowId, delivered);
     }
 
-    private static void SetOutgoingPending(Context context, long rowId)
+    private static bool SetOutgoingPending(Context context, long rowId, long attemptMillis)
     {
         try
         {
             var smsUri = Telephony.Sms.ContentUri;
             if (smsUri == null)
-                return;
+                return false;
 
-            var values = new ContentValues();
+            using var values = new ContentValues();
             values.Put(Telephony.Sms.InterfaceConsts.Type, (int)SmsMessageType.Outbox);
             values.Put(Telephony.Sms.InterfaceConsts.Status, SmsStatusHelper.StatusPending);
             values.Put(Telephony.Sms.InterfaceConsts.ErrorCode, 0);
-            SmsFailureStore.Clear(rowId);
             // Resent now; also keeps the retry from counting as unconfirmed straight away.
-            values.Put(Telephony.Sms.InterfaceConsts.Date, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-            context.ContentResolver?.Update(smsUri, values, $"{Telephony.Sms.InterfaceConsts.Id} = ?", [rowId.ToString()]);
+            values.Put(Telephony.Sms.InterfaceConsts.Date, attemptMillis);
+            values.Put(Telephony.Sms.InterfaceConsts.DateSent, attemptMillis);
+            if (context.ContentResolver?.Update(smsUri, values,
+                $"_id = ? AND type IN ({(int)SmsMessageType.Outbox}, {(int)SmsMessageType.Sent}, {(int)SmsMessageType.Failed})",
+                [ToProviderId(rowId)]) != 1)
+                return false;
+            SmsFailureStore.Clear(rowId);
+            return true;
         }
         catch (Exception)
         {
+            return false;
         }
-
-        InvalidateSearchCaches();
     }
 
     private static IList<string>? DivideMessage(SmsManager? smsManager, string text)
@@ -1565,7 +1604,8 @@ public sealed class AndroidSmsService : ISmsService
         }
     }
 
-    public Task<SmsSendResult> SendSmsAsync(string address, string text, int subId, long messageId = 0, CancellationToken cancellationToken = default) =>
+    public Task<SmsSendResult> SendSmsAsync(string address, string text, int subId, long messageId = 0,
+        CancellationToken cancellationToken = default, bool waitForRadio = true, bool requireSubscription = false) =>
         Task.Run(async () =>
         {
             var context = Platform.AppContext;
@@ -1588,18 +1628,21 @@ public sealed class AndroidSmsService : ISmsService
                 }
                 catch
                 {
-                    smsManager = SmsManager.Default;
+                    if (!requireSubscription)
+                        smsManager = SmsManager.Default;
                 }
             }
 
-            smsManager ??= SmsManager.Default;
+            if (!requireSubscription)
+                smsManager ??= SmsManager.Default;
 #pragma warning restore CA1422
 
             // Store first: if the process dies mid-send the message is still in the history.
             if (messageId <= 0)
                 messageId = InsertOutgoing(context, address, text, subId, finalOk: null);
-            else
-                SetOutgoingPending(context, messageId);
+            var attemptMillis = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (messageId <= 0 || !SetOutgoingPending(context, messageId, attemptMillis))
+                return SmsSendResult.Failed;
             InvalidateSearchCaches();
 
             Task<bool> outcome;
@@ -1608,7 +1651,7 @@ public sealed class AndroidSmsService : ISmsService
                 var parts = DivideMessage(smsManager, text);
                 outcome = smsManager == null
                     ? Task.FromResult(false)
-                    : SmsSendTracker.SendAsync(smsManager, address, text, parts, context, messageId);
+                    : SmsSendTracker.SendAsync(smsManager, address, text, parts, context, messageId, attemptMillis);
             }
             catch (Exception ex)
             {
@@ -1623,19 +1666,12 @@ public sealed class AndroidSmsService : ISmsService
             _ = outcome.ContinueWith(t =>
             {
                 var ok = t.Status == TaskStatus.RanToCompletion && t.Result;
-                if (rowId > 0)
-                {
-                    UpdateOutgoingState(context, rowId, ok);
-                }
-                else
-                {
-                    // Could not be stored up front; record the outcome now.
-                    InsertOutgoing(context, address, text, subId, ok);
-                    InvalidateSearchCaches();
-                }
+                UpdateOutgoingState(context, rowId, ok, attemptMillis);
             }, TaskScheduler.Default);
 
-            var finished = await Task.WhenAny(outcome, Task.Delay(SendWaitLimit, cancellationToken)).ConfigureAwait(false);
+            var finished = waitForRadio
+                ? await Task.WhenAny(outcome, Task.Delay(SendWaitLimit, cancellationToken)).ConfigureAwait(false)
+                : outcome.IsCompleted ? outcome : null;
             if (finished != outcome)
                 return SmsSendResult.Pending;
 
@@ -1646,7 +1682,7 @@ public sealed class AndroidSmsService : ISmsService
         Task.Run(() => MarkThreadRead(Platform.AppContext, threadId), cancellationToken);
 
     /// <summary>Marks the thread read and dismisses its notification. Also used by the notification's own "Mark as read".</summary>
-    internal static bool MarkThreadRead(Context context, long threadId)
+    internal static bool MarkThreadRead(Context context, long threadId, long throughId = 0, bool dismiss = true)
     {
         var smsUri = Telephony.Sms.ContentUri;
         if (smsUri == null)
@@ -1658,20 +1694,39 @@ public sealed class AndroidSmsService : ISmsService
             values.Put(Telephony.Sms.InterfaceConsts.Read, 1);
             values.Put(Telephony.Sms.InterfaceConsts.Seen, 1);
 
-            var rows = context.ContentResolver?.Update(
-                smsUri,
-                values,
-                $"{Telephony.Sms.InterfaceConsts.ThreadId} = ? AND {Telephony.Sms.InterfaceConsts.Read} = 0",
-                [threadId.ToString()]);
+            var filter =
+                $"{Telephony.Sms.InterfaceConsts.ThreadId} = ? AND {Telephony.Sms.InterfaceConsts.Read} = 0 AND {Telephony.Sms.InterfaceConsts.Type} = {(int)SmsMessageType.Inbox}";
+            string[] args = throughId > 0 ? [ToProviderId(threadId), ToProviderId(throughId)] : [ToProviderId(threadId)];
+            if (throughId > 0)
+                filter += " AND _id <= ?";
+            var rows = context.ContentResolver?.Update(smsUri, values, filter, args);
 
             InvalidateSearchCaches();
-            MessageNotifier.Cancel(context, threadId);
+            if (dismiss && (throughId <= 0 || ConversationReader.CountUnread(context, threadId) == 0))
+                MessageNotifier.Cancel(context, threadId);
             return rows > 0;
         }
         catch (Exception)
         {
             return false;
         }
+    }
+
+    internal static bool MarkMessageRead(Context context, long threadId, long messageId)
+    {
+        var uri = Telephony.Sms.ContentUri;
+        if (uri is null)
+            return false;
+
+        using var values = new ContentValues();
+        values.Put(Telephony.Sms.InterfaceConsts.Read, 1);
+        values.Put(Telephony.Sms.InterfaceConsts.Seen, 1);
+        var rows = context.ContentResolver?.Update(uri, values,
+            $"{Telephony.Sms.InterfaceConsts.Id} = ? AND {Telephony.Sms.InterfaceConsts.ThreadId} = ? AND {Telephony.Sms.InterfaceConsts.Read} = 0",
+            [messageId.ToString(), threadId.ToString()]);
+        if (rows > 0)
+            InvalidateSearchCaches();
+        return rows > 0;
     }
 
     public Task<bool> MarkThreadAsUnreadAsync(long threadId, CancellationToken cancellationToken = default) =>
@@ -1721,144 +1776,148 @@ public sealed class AndroidSmsService : ISmsService
         }, cancellationToken);
 
     public Task<bool> DeleteThreadsAsync(IReadOnlyList<long> threadIds, CancellationToken cancellationToken = default) =>
+        MoveToTrashAsync(Telephony.Sms.InterfaceConsts.ThreadId, threadIds, cancellationToken);
+
+    public Task<bool> DeleteMessagesAsync(IReadOnlyList<long> messageIds, CancellationToken cancellationToken = default) =>
+        MoveToTrashAsync(Telephony.Sms.InterfaceConsts.Id, messageIds, cancellationToken);
+
+    private readonly SemaphoreSlim _trashGate = new(1, 1);
+
+    private Task<bool> MoveToTrashAsync(string column, IReadOnlyList<long> selectedIds, CancellationToken cancellationToken) =>
         Task.Run(async () =>
         {
-            if (threadIds == null || threadIds.Count == 0)
-                return false;
-
             var context = Platform.AppContext;
-            var smsUri = Telephony.Sms.ContentUri;
-            if (smsUri == null)
+            if (selectedIds.Count == 0 || Telephony.Sms.ContentUri is not { } smsUri
+                || context.ContentResolver is not { } resolver
+                || IPlatformApplication.Current?.Services.GetService<ITrashRepository>() is not { } trash)
                 return false;
 
+            await _trashGate.WaitAsync(cancellationToken);
+            var deleted = 0;
             try
             {
-                var idStrings = threadIds.Select(id => id.ToString()).ToArray();
-                var placeholders = string.Join(",", threadIds.Select(_ => "?"));
-                await KeepInTrashAsync(context, $"{Telephony.Sms.InterfaceConsts.ThreadId} IN ({placeholders})", idStrings);
-                var deleted = context.ContentResolver?.Delete(
-                    smsUri,
-                    $"{Telephony.Sms.InterfaceConsts.ThreadId} IN ({placeholders})",
-                    idStrings) ?? 0;
-
-                if (_metadataRepo != null)
+                await trash.DeleteOlderThanAsync(TrashPolicy.Cutoff(DateTime.Now));
+                var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                var captured = new List<TrashedMessage>();
+                var rowIds = new List<long>();
+                foreach (var chunk in selectedIds.Distinct().Chunk(400))
                 {
-                    await _metadataRepo.DeleteForThreadsAsync(threadIds);
+                    var placeholders = string.Join(",", chunk.Select(_ => "?"));
+                    using var cursor = resolver.Query(smsUri,
+                        ["_id", "address", "body", "date", "type", "sub_id", "date_sent", "read"],
+                        $"{column} IN ({placeholders})", chunk.Select(ToProviderId).ToArray(), null);
+                    if (cursor is null)
+                        return false;
+
+                    while (cursor.MoveToNext())
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var rowId = cursor.GetLong(0);
+                        rowIds.Add(rowId);
+                        var type = cursor.GetInt(4);
+                        if (type == SmsStatusHelper.TypeDraft)
+                            continue;
+
+                        captured.Add(new TrashedMessage(0, cursor.GetString(1) ?? string.Empty, cursor.GetString(2) ?? string.Empty,
+                            cursor.GetLong(3), type, cursor.IsNull(5) ? -1 : cursor.GetInt(5), now,
+                            SentMillis: cursor.IsNull(6) ? 0 : cursor.GetLong(6), SourceId: rowId, WasUnread: cursor.GetInt(7) == 0));
+                    }
                 }
 
-                // Not awaited: the rows are gone, and dismissing notifications is a service call the delete need not wait for.
-                _ = Task.Run(() => MessageNotifier.CancelMany(context, threadIds));
+                if (rowIds.Count == 0 || !await trash.AddAsync(captured))
+                    return false;
 
-                InvalidateSearchCaches();
-                return deleted > 0;
+                // Delete only the rows captured above. A text received while copying a thread stays in the inbox.
+                foreach (var chunk in rowIds.Chunk(400))
+                {
+                    var placeholders = string.Join(",", chunk.Select(_ => "?"));
+                    var changed = resolver.Delete(smsUri, $"_id IN ({placeholders})", chunk.Select(ToProviderId).ToArray());
+                    deleted += changed;
+                    if (changed == chunk.Length && _metadataRepo is not null)
+                        await _metadataRepo.DeleteAsync(chunk);
+                }
+
+                if (column == Telephony.Sms.InterfaceConsts.ThreadId)
+                {
+                    foreach (var threadId in selectedIds)
+                        if (ConversationReader.CountUnread(context, threadId) == 0)
+                            MessageNotifier.Cancel(context, threadId);
+                }
+                return deleted == rowIds.Count;
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is not System.OperationCanceledException)
             {
+                System.Diagnostics.Debug.WriteLine($"Moving messages to trash failed: {ex.GetType().Name}");
                 return false;
+            }
+            finally
+            {
+                if (deleted > 0)
+                    InvalidateSearchCaches();
+                _trashGate.Release();
             }
         }, cancellationToken);
 
-    /// <summary>
-    /// Copies the rows about to be deleted into the trash. A failure to keep them does not stop the delete: the user asked
-    /// for it, and the messages are on their way out either way.
-    /// </summary>
-    private static async Task KeepInTrashAsync(Context context, string where, string[] args)
-    {
-        try
-        {
-            var trash = IPlatformApplication.Current?.Services.GetService<ITrashRepository>();
-            var smsUri = Telephony.Sms.ContentUri;
-            if (trash is null || smsUri is null)
-                return;
+    private static string ToProviderId(long id) => id.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var kept = new List<TrashedMessage>();
-            using (var cursor = context.ContentResolver?.Query(
-                smsUri,
-                [Telephony.Sms.InterfaceConsts.Address, Telephony.Sms.InterfaceConsts.Body, Telephony.Sms.InterfaceConsts.Date, Telephony.Sms.InterfaceConsts.Type, "sub_id"],
-                where,
-                args,
-                null))
-            {
-                while (cursor is not null && cursor.MoveToNext())
-                {
-                    var type = cursor.GetInt(3);
-                    if (type == SmsStatusHelper.TypeDraft)
-                        continue;
-
-                    kept.Add(new TrashedMessage(0, cursor.GetString(0) ?? string.Empty, cursor.GetString(1) ?? string.Empty,
-                        cursor.GetLong(2), type, cursor.IsNull(4) ? -1 : cursor.GetInt(4), now));
-                }
-            }
-
-            await trash.AddAsync(kept);
-            await trash.DeleteOlderThanAsync(TrashPolicy.Cutoff(DateTime.Now));
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"Keeping the messages in the trash failed: {ex}");
-        }
-    }
-
-    // The provider recomputes the conversation for every row it takes. Restored in small batches, with a breath between,
-    // it stays free for the chat that is being opened meanwhile.
+    // The provider recomputes the conversation for every row it takes. Restored in small batches, with a breath
+    // between, it stays free for the chat that is being opened meanwhile.
     private const int RestoreBatchSize = 50;
 
-    public Task<int> RestoreMessagesAsync(IReadOnlyList<TrashedMessage> messages) =>
-        Task.Run(async () =>
+    public Task<IReadOnlyList<long>> RestoreMessagesAsync(IReadOnlyList<TrashedMessage> messages) =>
+        Task.Run<IReadOnlyList<long>>(async () =>
         {
             var context = Platform.AppContext;
-            var smsUri = Telephony.Sms.ContentUri;
-            if (smsUri is null || messages.Count == 0)
-                return 0;
+            if (Telephony.Sms.ContentUri is not { } smsUri || context.ContentResolver is not { } resolver || messages.Count == 0)
+                return [];
 
             var threads = RestoreThreads(context, messages);
-            var rows = new List<ContentValues>(messages.Count);
-            foreach (var message in messages)
+            var restored = new List<long>();
+            foreach (var batch in messages.Chunk(RestoreBatchSize))
             {
-                var type = TrashPolicy.RestoredType(message.Type);
-                var values = new ContentValues();
-                if (threads.TryGetValue(PhoneNumberNormalizer.ToLookupKey(message.Address), out var threadId))
-                    values.Put(Telephony.Sms.InterfaceConsts.ThreadId, threadId);
-                values.Put(Telephony.Sms.InterfaceConsts.Address, message.Address);
-                values.Put(Telephony.Sms.InterfaceConsts.Body, message.Body);
-                values.Put(Telephony.Sms.InterfaceConsts.Date, message.DateMs);
-                values.Put(Telephony.Sms.InterfaceConsts.Read, 1);
-                values.Put(Telephony.Sms.InterfaceConsts.Type, type);
-                if (type == SmsStatusHelper.TypeFailed)
-                    values.Put(Telephony.Sms.InterfaceConsts.Status, SmsStatusHelper.StatusFailed);
-                if (message.SubId > 0)
-                    values.Put("sub_id", message.SubId);
-                rows.Add(values);
-            }
-
-            var restored = 0;
-            try
-            {
-                foreach (var batch in rows.Chunk(RestoreBatchSize))
+                foreach (var message in batch)
                 {
-                    restored += context.ContentResolver?.BulkInsert(smsUri, batch) ?? 0;
-                    if (restored < rows.Count)
-                        await Task.Delay(20);
+                    var type = TrashPolicy.RestoredType(message.Type);
+                    using var values = new ContentValues();
+                    if (threads.TryGetValue(PhoneNumberNormalizer.ToLookupKey(message.Address), out var threadId))
+                        values.Put(Telephony.Sms.InterfaceConsts.ThreadId, threadId);
+                    values.Put(Telephony.Sms.InterfaceConsts.Address, message.Address);
+                    values.Put(Telephony.Sms.InterfaceConsts.Body, message.Body);
+                    values.Put(Telephony.Sms.InterfaceConsts.Date, message.DateMs);
+                    if (message.SentMillis > 0)
+                        values.Put(Telephony.Sms.InterfaceConsts.DateSent, message.SentMillis);
+                    values.Put(Telephony.Sms.InterfaceConsts.Read, message.WasUnread && type == SmsStatusHelper.TypeInbox ? 0 : 1);
+                    values.Put(Telephony.Sms.InterfaceConsts.Seen, 1);
+                    values.Put(Telephony.Sms.InterfaceConsts.Type, type);
+                    if (type == SmsStatusHelper.TypeFailed)
+                        values.Put(Telephony.Sms.InterfaceConsts.Status, SmsStatusHelper.StatusFailed);
+                    if (message.SubId >= 0)
+                        values.Put("sub_id", message.SubId);
+
+                    try
+                    {
+                        using var row = resolver.Insert(smsUri, values);
+                        if (row is not null && ContentUris.ParseId(row) > 0)
+                            restored.Add(message.Id);
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Restoring an SMS failed: {ex.GetType().Name}");
+                    }
                 }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Restoring messages failed: {ex}");
+                if (messages.Count > RestoreBatchSize)
+                    await Task.Delay(20);
             }
 
-            if (restored > 0)
+            if (restored.Count > 0)
             {
                 InvalidateSearchCaches();
-                var touched = threads.Values.Distinct().ToList();
-                // The inbox and an open chat read the store again.
                 MainThread.BeginInvokeOnMainThread(() =>
                 {
-                    foreach (var threadId in touched)
+                    foreach (var threadId in threads.Values.Distinct())
                         Gheychi.App.Platforms.Android.Receivers.SmsDeliverReceiver.RaiseSmsReceived(threadId);
                 });
             }
-
             return restored;
         });
 
@@ -1916,41 +1975,6 @@ public sealed class AndroidSmsService : ISmsService
 
         return byKey;
     }
-
-    public Task<bool> DeleteMessagesAsync(IReadOnlyList<long> messageIds, CancellationToken cancellationToken = default) =>
-        Task.Run(async () =>
-        {
-            if (messageIds == null || messageIds.Count == 0)
-                return false;
-
-            var context = Platform.AppContext;
-            var smsUri = Telephony.Sms.ContentUri;
-            if (smsUri == null)
-                return false;
-
-            try
-            {
-                var idStrings = messageIds.Select(id => id.ToString()).ToArray();
-                var placeholders = string.Join(",", messageIds.Select(_ => "?"));
-                await KeepInTrashAsync(context, $"{Telephony.Sms.InterfaceConsts.Id} IN ({placeholders})", idStrings);
-                var deleted = context.ContentResolver?.Delete(
-                    smsUri,
-                    $"{Telephony.Sms.InterfaceConsts.Id} IN ({placeholders})",
-                    idStrings) ?? 0;
-
-                if (_metadataRepo != null)
-                {
-                    await _metadataRepo.DeleteAsync(messageIds);
-                }
-
-                InvalidateSearchCaches();
-                return deleted > 0;
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-        }, cancellationToken);
 
     private static IReadOnlyList<SimCardInfo>? _cachedSimList;
     private static IReadOnlyDictionary<int, int>? _cachedSimSlotMap;
@@ -2088,7 +2112,8 @@ public sealed class AndroidSmsService : ISmsService
             var slotIndex = -1;
             try
             {
-                slotIndex = global::Android.Telephony.SubscriptionManager.GetSlotIndex(subId);
+                if (OperatingSystem.IsAndroidVersionAtLeast(29))
+                    slotIndex = global::Android.Telephony.SubscriptionManager.GetSlotIndex(subId);
             }
             catch
             {
@@ -2101,10 +2126,12 @@ public sealed class AndroidSmsService : ISmsService
             string? carrier = null;
             try
             {
-                var pinnedTelephony = telephony?.CreateForSubscriptionId(subId);
-                carrier = pinnedTelephony?.SimOperatorName;
-                if (string.IsNullOrWhiteSpace(carrier))
-                    carrier = pinnedTelephony?.NetworkOperatorName;
+                if (OperatingSystem.IsAndroidVersionAtLeast(24) && telephony?.CreateForSubscriptionId(subId) is { } pinnedTelephony)
+                {
+                    carrier = pinnedTelephony.SimOperatorName;
+                    if (string.IsNullOrWhiteSpace(carrier))
+                        carrier = pinnedTelephony.NetworkOperatorName;
+                }
             }
             catch
             {

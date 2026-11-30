@@ -8,12 +8,15 @@ public sealed class PreferencesBlockedSenders : IBlockedSenders
 
     public event EventHandler? Changed;
 
-    public bool IsBlocked(string address) => _keys.Contains(address);
+    public bool IsBlocked(string address) => !ProtectedSmsSender.Matches(address) && _keys.Contains(address);
 
     public IReadOnlyList<string> GetAll() => _keys.GetAll();
 
     public void SetBlocked(string address, bool blocked)
     {
+        if (blocked && ProtectedSmsSender.Matches(address))
+            return;
+
         if (_keys.Set(address, blocked))
             Changed?.Invoke(this, EventArgs.Empty);
     }

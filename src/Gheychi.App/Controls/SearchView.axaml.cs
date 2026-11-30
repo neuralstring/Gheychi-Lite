@@ -30,6 +30,11 @@ public partial class SearchView : UserControl
     {
         InitializeComponent();
         SearchEntry.AddHandler(KeyDownEvent, OnSearchEntryKeyDown, RoutingStrategies.Tunnel);
+#if NATIVE_INBOX
+        if (!OperatingSystem.IsAndroidVersionAtLeast(24))
+            SearchEntry.AddHandler(PointerReleasedEvent, (_, _) => RequestLegacyKeyboard(),
+                RoutingStrategies.Bubble, handledEventsToo: true);
+#endif
         TextInputOptions.SetReturnKeyType(SearchEntry, TextInputReturnKeyType.Search);
         FiltersHeader.Text = Upper("Search_Filters");
         RecentHeader.Text = Upper("Search_Recent");
@@ -164,12 +169,44 @@ public partial class SearchView : UserControl
         if (Vm is { } vm)
             EnsureSkeletonRows(vm);
 
+#if NATIVE_INBOX
+        if (Platform.CurrentActivity is MainActivity activity && !OperatingSystem.IsAndroidVersionAtLeast(24))
+        {
+            activity.AfterWindowFocus(() =>
+            {
+                if (IsVisible && TopLevel.GetTopLevel(this) is not null)
+                    RequestLegacyKeyboard();
+            });
+            return;
+        }
+#endif
+
         PostSafe(async () =>
         {
             await Task.Delay(100);
             SearchEntry.Focus();
         });
     }
+
+#if NATIVE_INBOX
+    private void RequestLegacyKeyboard()
+    {
+        if (Platform.CurrentActivity is not MainActivity activity || !activity.HasWindowFocus)
+            return;
+
+        SearchEntry.Focus();
+        if (activity.CurrentFocus is { } host)
+        {
+            host.Post(() =>
+            {
+                if (SearchEntry.IsFocused && IsVisible && activity.HasWindowFocus
+                    && activity.GetSystemService(global::Android.Content.Context.InputMethodService)
+                        is global::Android.Views.InputMethods.InputMethodManager keyboard)
+                    keyboard.ShowSoftInput(host, 0);
+            });
+        }
+    }
+#endif
 
     public void UnfocusSearchInput()
     {

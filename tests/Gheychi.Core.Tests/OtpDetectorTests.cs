@@ -62,6 +62,7 @@ public class OtpDetectorTests
     [InlineData("كود التحقق: ٤٨٢٩١٣", "482913")]
     // The format a browser or an app can read it from
     [InlineData("Your code is 123456\n\n@example.com #123456", "123456")]
+    [InlineData("Your code is 123456\r\n\r\n@example.com #123456\r\n", "123456")]
     public void Find_Code(string text, string? expected) => Assert.Equal(expected, CodeOf(text));
 
     [Theory]
@@ -84,6 +85,8 @@ public class OtpDetectorTests
     [InlineData("Use code WELCOME5 on your first order")]
     [InlineData("Verification pending, call 1234 for support")]
     [InlineData("کد 1234 را به شماره 30001 ارسال کنید")]
+    [InlineData("Your code is 123456. Send it to 55555")]
+    [InlineData("@example.com #123456\nThis is only an example.")]
     [InlineData("کد ملی شما 0012345678 ثبت شد")]
     [InlineData("موجودی شما 1,250,000 ریال است")]
     [InlineData("Your order #123456 has shipped")]
@@ -159,6 +162,26 @@ public class OtpDetectorTests
         var start = text.IndexOf("482913", StringComparison.Ordinal);
 
         Assert.Empty(OtpDetector.FindAll(text, (s, l) => s < start + 6 && start < s + l));
+    }
+
+    [Fact]
+    public void FindAll_SkipsAnExcludedOriginBoundCode()
+    {
+        const string text = "Your verification code is 482913\n@example.com #123456";
+        var code = Assert.Single(OtpDetector.FindAll(text, (start, _) => start == text.Length - 6));
+
+        Assert.Equal("482913", code.Code);
+    }
+
+    [Theory]
+    [InlineData(-1, false)]
+    [InlineData(0, true)]
+    [InlineData(600_000, true)]
+    [InlineData(600_001, false)]
+    public void IsFresh_RequiresARecentTimestampThatIsNotInTheFuture(long ageMillis, bool expected)
+    {
+        var now = DateTimeOffset.FromUnixTimeMilliseconds(1_800_000_000_000);
+        Assert.Equal(expected, OtpDetector.IsFresh(now.ToUnixTimeMilliseconds() - ageMillis, now));
     }
 
     [Fact]

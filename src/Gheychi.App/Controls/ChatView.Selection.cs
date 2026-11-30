@@ -69,7 +69,6 @@ public partial class ChatView
                 _ = ShowSelectionContactAsync(SelectionBox.SelectedText ?? string.Empty, settle: true);
         };
         SelectionBox.LostFocus += (_, _) => CloseTextSelection();
-        LinkPopup.ConversationRequested += number => ConversationRequested?.Invoke(number);
     }
 
     private void NotePress(PointerPressedEventArgs e)
@@ -287,8 +286,8 @@ public partial class ChatView
     // A tapped phone number gets its contact on the link card the same way.
     private async Task ShowLinkContactAsync(string shown, string target)
     {
-        if (await FindContactAsync(shown) is { } name && LinkPopup.IsOpen && LinkPopup.Target == target)
-            LinkPopup.ShowContact(name, shown);
+        if (await FindContactAsync(shown) is { } name && _linkPopup is { IsOpen: true } popup && popup.Target == target)
+            popup.ShowContact(name, shown);
     }
 
     /// <summary>Whose a number picked out of a message is, matched the way the inbox names its senders; null for a code, an amount, or a number nobody saved.</summary>

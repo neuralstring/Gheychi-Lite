@@ -15,7 +15,7 @@
                     <ui:Icon Data="{StaticResource Icon.TabSpam}" Width="34" Height="34" Foreground="{theme:AccentBrush Role=Glow}"
                              HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Text="Gheychi"
+                <TextBlock Text="{loc:Translate App_Tagline}"
                            Margin="0,12,0,0"
                            FontSize="22"
                            FontFamily="{x:Static local:AppFonts.Bold}"

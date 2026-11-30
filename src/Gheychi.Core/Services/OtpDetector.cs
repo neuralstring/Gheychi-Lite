@@ -34,6 +34,12 @@ public static partial class OtpDetector
     /// <summary>How long after it arrives a code is still offered for copying: codes last a few minutes.</summary>
     public static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
 
+    public static bool IsFresh(long timestampMillis, DateTimeOffset now)
+    {
+        var nowMillis = now.ToUnixTimeMilliseconds();
+        return timestampMillis <= nowMillis && timestampMillis >= nowMillis - FreshFor.TotalMilliseconds;
+    }
+
     private const double AcceptScore = 9;
     private const double ConfidentScore = 11;
     private const double ConfidentMargin = 3;
@@ -45,7 +51,7 @@ public static partial class OtpDetector
     private const int MaxMessageLength = 1000;
 
     // The browser/Android "origin-bound" format: the last line is "@example.com #123456".
-    [GeneratedRegex(@"(?m)^@[\w.\-]+(?::\d+)?[ \t]+#(?<code>[A-Za-z0-9]{4,12})[ \t]*\r?$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?m)^@[\w.\-]+(?::\d+)?[ \t]+#(?<code>[A-Za-z0-9]{4,12})[ \t]*(?:\r?\n[ \t]*)*\r?\z", RegexOptions.CultureInvariant)]
     private static partial Regex OriginBoundRegex();
 
     // A whole run of digits on its own: not a part of a longer number, an amount, a time or a word ("A1234", "4G").
@@ -164,12 +170,15 @@ public static partial class OtpDetector
         if (string.IsNullOrEmpty(text) || text.Length > MaxMessageLength || !HasDigitRun(text))
             return found;
 
-        var origin = OriginBoundRegex().Matches(text);
-        if (origin.Count > 0)
+        var origin = OriginBoundRegex().Match(text);
+        if (origin.Success)
         {
-            var group = origin[^1].Groups["code"];
-            found.Add(new OtpCode(group.Index, group.Length, group.Value, 100, true));
-            return found;
+            var group = origin.Groups["code"];
+            if (excluded?.Invoke(group.Index, group.Length) != true)
+            {
+                found.Add(new OtpCode(group.Index, group.Length, group.Value, 100, true));
+                return found;
+            }
         }
 
         var normal = Glue(Normalize(text));
@@ -422,7 +431,7 @@ public static partial class OtpDetector
     }
 
     // "کد 1234 را به شماره 30001 ارسال کنید": a number to send somewhere, not one to type.
-    [GeneratedRegex(@"ارسال\s*(?:کنید|نمایید|نمائید|فرمایید)|بفرستید|send\s+(?:\w+\s+){0,2}to\s+\d{3,}", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"ارسال\s*(?:کنید|نمایید|نمائید|فرمایید)|بفرستید|\bsend\s+(?:\w+\s+){0,2}to\s+\d{3,}", RegexOptions.CultureInvariant)]
     private static partial Regex SendInstructionRegex();
 
     // A sale, not a login: "use code 1234 at checkout for 20% off".

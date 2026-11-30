@@ -14,6 +14,7 @@ public partial class TrashScreen : SettingsScreen
     private readonly ITrashRepository? _trash;
     private readonly ISmsService? _sms;
     private int _loadVersion;
+    private bool _restoring;
     private List<TrashRow>? _rows;
 
     // A contact lookup is a query to the system: kept for a while, the list and each restore would repeat them.
@@ -99,36 +100,32 @@ public partial class TrashScreen : SettingsScreen
 
     private async void OnRestoreTapped(object? sender, TappedEventArgs e)
     {
-        if ((sender as Control)?.DataContext is not TrashRow row || _trash is null || _sms is null || _rows is null)
+        if (_restoring || (sender as Control)?.DataContext is not TrashRow row || _trash is null || _sms is null || _rows is null)
             return;
 
-        // The row leaves the list and the toast shows at once; the store is written behind it. Waiting for the write made
-        // the tap look dead for a couple of seconds.
         var loc = LocalizationManager.Instance;
-        Show(_rows.Where(r => !ReferenceEquals(r, row)).ToList());
-        Toast.Show(loc["Trash_Restored"]);
-
+        _restoring = true;
+        TrashList.IsEnabled = false;
+        EmptyAll.IsEnabled = false;
+        Toast.Show(loc["Trash_Restoring"]);
         try
         {
             var restored = await _sms.RestoreMessagesAsync(row.Group.Messages);
-            // Only what came back leaves the trash: a partial restore keeps the rest to try again.
-            if (restored == row.Group.Messages.Count)
-            {
-                // The list already shows it gone: nothing to read again.
-                await _trash.DeleteAsync(row.Group.Ids);
-                return;
-            }
-
-            Toast.Show(loc["Trash_RestoreFailed"]);
+            await _trash.DeleteAsync(restored);
+            Toast.Show(loc[restored.Count == row.Group.Messages.Count ? "Trash_Restored" : "Trash_RestoreFailed"]);
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"Restoring from the trash failed: {ex}");
             Toast.Show(loc["Trash_RestoreFailed"]);
         }
-
-        // Something did not come back: show what is still in the trash.
-        await LoadAsync();
+        finally
+        {
+            await LoadAsync();
+            TrashList.IsEnabled = true;
+            EmptyAll.IsEnabled = true;
+            _restoring = false;
+        }
     }
 
     private async void OnDeleteForeverTapped(object? sender, TappedEventArgs e)

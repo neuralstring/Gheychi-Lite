@@ -12,6 +12,7 @@ public sealed record SpamMessage(
     float Threshold = 0,
     // The history scan that moved it here; 0 for a message caught as it arrived.
     long ScanId = 0,
-    // Only a scanned message can be unread: one caught on arrival never reached the inbox.
-    bool Unread = false
+    // Only scanned messages preserve their previous unread state when restored.
+    bool Unread = false,
+    long SentMillis = 0
 );

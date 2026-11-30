@@ -1,4 +1,5 @@
 using System.Globalization;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -36,8 +37,6 @@ public partial class SpamSettingsScreen : SettingsScreen
         _settings = services?.GetService<ISpamSettings>();
         _models = services?.GetService<ISpamModelUpdater>();
         _modelUpdates = services?.GetService<SpamModelUpdates>();
-        if (_modelUpdates is not null)
-            _modelUpdates.Changed += (_, _) => MainThread.BeginInvokeOnMainThread(() => _ = ShowModelUpdateAsync());
         _spam = services?.GetService<SpamViewModel>();
 
         _presets = [(PresetRelaxed, 95), (PresetBalanced, 85), (PresetStrict, 70)];
@@ -51,6 +50,22 @@ public partial class SpamSettingsScreen : SettingsScreen
         SensitivitySlider.Value = ThresholdPercent;
         _binding = false;
     }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (_modelUpdates is not null)
+            _modelUpdates.Changed += OnModelChanged;
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        if (_modelUpdates is not null)
+            _modelUpdates.Changed -= OnModelChanged;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnModelChanged(object? sender, EventArgs e) => MainThread.BeginInvokeOnMainThread(() => _ = ShowModelUpdateAsync());
 
     private int ThresholdPercent =>
         Math.Clamp((int)MathF.Round((_settings?.Threshold ?? SpamDetector.DefaultThreshold) * 100f), MinThresholdPercent, MaxThresholdPercent);

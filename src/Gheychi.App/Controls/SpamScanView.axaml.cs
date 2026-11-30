@@ -32,14 +32,30 @@ public partial class SpamScanView : UserControl
         var services = IPlatformApplication.Current?.Services;
         _scan = services?.GetService<SpamScanViewModel>();
         _spam = services?.GetService<SpamViewModel>();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
         if (_scan is not null)
             _scan.Changed += Update;
         if (_spam is not null)
-            _spam.Changed += () =>
-            {
-                if (_batchId != 0)
-                    Update();
-            };
+            _spam.Changed += OnSpamChanged;
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        if (_scan is not null)
+            _scan.Changed -= Update;
+        if (_spam is not null)
+            _spam.Changed -= OnSpamChanged;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnSpamChanged()
+    {
+        if (_batchId != 0)
+            Update();
     }
 
     public void OpenScan()
@@ -269,14 +285,14 @@ public partial class SpamScanView : UserControl
 
         var loc = LocalizationManager.Instance;
         var notSpam = loc["Scan_NotSpam"];
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
         var reportSpam = loc["Scan_ReportSpam"];
 #endif
 
         if (row.Item is { } item)
         {
             var delete = loc["Spam_ActionDelete"];
-#if GOOGLE_PLAY
+#if !SPAM_REPORTING
             var choice = await Dialogs.ActionSheetAsync(row.Sender, loc["Chat_Cancel"], delete, notSpam);
 #else
             var choice = await Dialogs.ActionSheetAsync(row.Sender, loc["Chat_Cancel"], delete, notSpam, reportSpam);
@@ -289,15 +305,15 @@ public partial class SpamScanView : UserControl
                     return;
                 }
 
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
                 if (await AskReportAsync())
-                    await SpamReport.SubmitAsync(row.Body, isSpam: false);
+                    await SpamReport.SubmitAsync(row.Address, row.Body, isSpam: false);
 #endif
             }
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
             else if (choice == reportSpam)
             {
-                await SpamReport.SubmitAsync(row.Body, isSpam: true);
+                await SpamReport.SubmitAsync(row.Address, row.Body, isSpam: true);
             }
 #endif
             else if (choice == delete && _spam is not null)
@@ -310,16 +326,16 @@ public partial class SpamScanView : UserControl
 
         if (row.Kept)
         {
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
             // Already judged not spam; all that is left is reporting it.
             if (await Dialogs.ActionSheetAsync(row.Sender, loc["Chat_Cancel"], null, loc["Scan_ReportNotSpam"]) == loc["Scan_ReportNotSpam"])
-                await SpamReport.SubmitAsync(row.Body, isSpam: false);
+                await SpamReport.SubmitAsync(row.Address, row.Body, isSpam: false);
 #endif
             return;
         }
 
         var trust = loc["Scan_TrustSender"];
-#if GOOGLE_PLAY
+#if !SPAM_REPORTING
         var picked = await Dialogs.ActionSheetAsync(row.Sender, loc["Chat_Cancel"], null, notSpam, trust);
 #else
         var picked = await Dialogs.ActionSheetAsync(row.Sender, loc["Chat_Cancel"], null, notSpam, reportSpam, trust);
@@ -327,15 +343,15 @@ public partial class SpamScanView : UserControl
         if (picked == notSpam)
         {
             await _scan.MarkNotSpamAsync(row);
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
             if (await AskReportAsync())
-                await SpamReport.SubmitAsync(row.Body, isSpam: false);
+                await SpamReport.SubmitAsync(row.Address, row.Body, isSpam: false);
 #endif
         }
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
         else if (picked == reportSpam)
         {
-            await SpamReport.SubmitAsync(row.Body, isSpam: true);
+            await SpamReport.SubmitAsync(row.Address, row.Body, isSpam: true);
         }
 #endif
         else if (picked == trust && _scan.GroupOf(row) is { } group)
@@ -344,7 +360,7 @@ public partial class SpamScanView : UserControl
         }
     }
 
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
     private static Task<bool> AskReportAsync()
     {
         var loc = LocalizationManager.Instance;
@@ -405,11 +421,11 @@ public partial class SpamScanView : UserControl
             if (choice == MoveChoice.Cancel)
                 return;
 
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
             var bodies = _scan.SelectedMessages.Select(m => m.Body).ToList();
 #endif
             var loc = LocalizationManager.Instance;
-#if GOOGLE_PLAY
+#if !SPAM_REPORTING
             var (result, _, changed) = await _scan.ApplyAsync();
 #else
             var (result, moved, changed) = await _scan.ApplyAsync();
@@ -427,7 +443,7 @@ public partial class SpamScanView : UserControl
             Close();
             if (changed > 0)
                 Toast.Show(string.Format(loc["Scan_Changed"], LocalizedNumbers.Number(changed)));
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
             if (choice == MoveChoice.MoveAndReport && moved > 0)
                 _ = ReportAllAsync(bodies);
 #endif
@@ -442,7 +458,7 @@ public partial class SpamScanView : UserControl
     {
         Cancel,
         Move,
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
         MoveAndReport
 #endif
     }
@@ -455,7 +471,7 @@ public partial class SpamScanView : UserControl
 
         return Sheet.ShowAsync<MoveChoice>(finish =>
         {
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
             var report = false;
             var glyph = new TextBlock { FontSize = 12, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             var check = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1.5), Child = glyph };
@@ -485,7 +501,7 @@ public partial class SpamScanView : UserControl
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
             buttons.Children.Add(Sheet.Button(loc["Chat_Cancel"], filled: false, () => finish(MoveChoice.Cancel), Sheet.Muted));
-#if GOOGLE_PLAY
+#if !SPAM_REPORTING
             buttons.Children.Add(Sheet.Button(loc["Scan_MoveConfirm"], filled: true, () => finish(MoveChoice.Move)));
 #else
             buttons.Children.Add(Sheet.Button(loc["Scan_MoveConfirm"], filled: true, () => finish(report ? MoveChoice.MoveAndReport : MoveChoice.Move)));
@@ -496,7 +512,7 @@ public partial class SpamScanView : UserControl
             body.Children.Add(Sheet.Label(string.Format(loc["Scan_MoveBody"], day), 14.5, Sheet.Soft));
             if (threads > 0)
                 body.Children.Add(Sheet.Label(string.Format(loc["Scan_MoveThreads"], LocalizedNumbers.Number(threads)), 14.5, Sheet.Soft));
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
             body.Children.Add(reportRow);
 #endif
             body.Children.Add(buttons);
@@ -504,7 +520,7 @@ public partial class SpamScanView : UserControl
         }, MoveChoice.Cancel, centered: true);
     }
 
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
     // The form takes one message per post; numbers and links are masked by the reporter before anything is sent.
     private static async Task ReportAllAsync(IReadOnlyList<string> bodies)
     {

@@ -8,7 +8,7 @@ namespace Gheychi.App.Platforms.Android.Receivers;
 
 // Declared in the manifest: a delivery report can arrive hours later, long after the process that sent the message is gone.
 [BroadcastReceiver(
-    Name = "com.evergreen.gheychiapp.SmsDeliveredReceiver",
+    Name = "com.neuralstring.gheychilite.SmsDeliveredReceiver",
     Enabled = true,
     Exported = false)]
 [IntentFilter([SmsSendTracker.ActionSmsDelivered])]
@@ -25,26 +25,37 @@ public sealed class SmsDeliveredReceiver : BroadcastReceiver
 
         try
         {
+            var attempt = intent.GetLongExtra(SmsSendTracker.ExtraAttempt, 0);
+            if (!AndroidSmsService.IsCurrentOutgoingAttempt(context, rowId, attempt))
+            {
+                SmsDeliveryTally.ForgetDelivered(rowId, attempt);
+                return;
+            }
+            var part = intent.GetIntExtra(SmsSendTracker.ExtraPart, 0);
+            var parts = intent.GetIntExtra(SmsSendTracker.ExtraParts, 1);
             var outcome = ReadOutcome(intent, out var status, out var format);
             switch (outcome)
             {
                 case DeliveryOutcome.Delivered:
-                    if (SmsDeliveryTally.Delivered(rowId, intent.GetIntExtra(SmsSendTracker.ExtraParts, 1)))
-                        AndroidSmsService.MarkDelivered(context, rowId);
+                    if (SmsDeliveryTally.Delivered(rowId, attempt, part, parts))
+                    {
+                        AndroidSmsService.MarkDelivered(context, rowId, attempt);
+                        SmsDeliveryTally.ForgetDelivered(rowId, attempt);
+                    }
                     break;
                 case DeliveryOutcome.Failed:
                     var detail = SmsFailureReason.DescribeReportFailure(
-                        status, format, intent.GetIntExtra(SmsSendTracker.ExtraPart, 0) + 1, intent.GetIntExtra(SmsSendTracker.ExtraParts, 1));
+                        status, format, part + 1, parts);
                     global::Android.Util.Log.Warn(SmsSendTracker.LogTag, $"Delivery failed, row {rowId}: {detail}");
                     SmsFailureStore.Record(context, rowId, status, detail);
-                    SmsDeliveryTally.Forget(rowId);
-                    AndroidSmsService.MarkDeliveryFailed(context, rowId);
+                    SmsDeliveryTally.ForgetDelivered(rowId, attempt);
+                    AndroidSmsService.MarkDeliveryFailed(context, rowId, attempt);
                     break;
             }
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"Delivered receiver failed: {ex}");
+            global::Android.Util.Log.Warn(SmsSendTracker.LogTag, $"Could not process delivery callback: {ex.GetType().Name}");
         }
     }
 

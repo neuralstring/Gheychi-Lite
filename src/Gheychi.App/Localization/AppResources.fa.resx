@@ -91,7 +91,7 @@
     <value>بیشتر</value>
   </data>
   <data name="App_Tagline" xml:space="preserve">
-    <value>گیچی</value>
+    <value>قیچی لایت</value>
   </data>
   <data name="Chat_UnreadMessages" xml:space="preserve">
     <value>پیام‌های خوانده نشده</value>
@@ -760,7 +760,7 @@
     <value>فایل دانلودشده خراب بود. دوباره بزنید</value>
   </data>
   <data name="AppUpdate_AllowInstall" xml:space="preserve">
-    <value>اجازه نصب به‌روزرسانی را به قیچی بدهید و برگردید</value>
+    <value>اجازه نصب به‌روزرسانی را به قیچی لایت بدهید و برگردید</value>
   </data>
   <data name="AppUpdate_SignerMismatch" xml:space="preserve">
     <value>این نسخه امضای دیگری دارد و نمی‌تواند جایگزین برنامه نصب‌شده شود</value>
@@ -1003,7 +1003,7 @@
     <value>زمانی که بیشتر هرزنامه‌ها می‌رسند</value>
   </data>
   <data name="Settings_RestartTitle" xml:space="preserve">
-    <value>قیچی دوباره اجرا شود؟</value>
+    <value>قیچی لایت دوباره اجرا شود؟</value>
   </data>
   <data name="Settings_RestartMessage" xml:space="preserve">
     <value>زبان جدید پس از اجرای دوباره برنامه اعمال می‌شود.</value>
@@ -1018,10 +1018,10 @@
     <value>پیام جدید</value>
   </data>
   <data name="Messages_NotDefaultTitle" xml:space="preserve">
-    <value>قیچی برنامه پیامک شما نیست</value>
+    <value>قیچی لایت برنامه پیامک شما نیست</value>
   </data>
   <data name="Messages_NotDefaultText" xml:space="preserve">
-    <value>اندروید فقط به برنامه پیش‌فرض پیامک اجازه دریافت و مدیریت پیام‌ها را می‌دهد. برای دیدن صندوق، قیچی را پیش‌فرض کنید.</value>
+    <value>برای دریافت و مدیریت پیامک، قیچی لایت را برنامهٔ پیش‌فرض کنید. اگر از پیام تصویری (MMS) یا پاسخ سریع هنگام رد تماس استفاده می‌کنید، برنامه‌ای را که این قابلیت‌ها را دارد به‌عنوان پیش‌فرض نگه دارید.</value>
   </data>
   <data name="Messages_NotDefaultAction" xml:space="preserve">
     <value>تنظیم به عنوان پیش‌فرض</value>
@@ -1093,10 +1093,10 @@
     <value>به‌روزرسانی برنامه</value>
   </data>
   <data name="Notification_ChannelUpdatesDescription" xml:space="preserve">
-    <value>وقتی نسخه جدید قیچی منتشر می‌شود</value>
+    <value>وقتی نسخه جدید قیچی لایت منتشر می‌شود</value>
   </data>
   <data name="Notification_UpdateTitle" xml:space="preserve">
-    <value>قیچی {0} آماده است</value>
+    <value>قیچی لایت {0} آماده است</value>
   </data>
   <data name="Notification_UpdateText" xml:space="preserve">
     <value>برای به‌روزرسانی بزنید</value>
@@ -1474,7 +1474,7 @@
     <value>نماد برنامه</value>
   </data>
   <data name="Settings_IconGheychi" xml:space="preserve">
-    <value>قیچی</value>
+    <value>قیچی لایت</value>
   </data>
   <data name="Settings_IconStock" xml:space="preserve">
     <value>پیام‌ها</value>
@@ -1680,8 +1680,11 @@
   <data name="Trash_Restored" xml:space="preserve">
     <value>بازگردانی شد</value>
   </data>
+  <data name="Trash_Restoring" xml:space="preserve">
+    <value>در حال بازگردانی پیام‌ها…</value>
+  </data>
   <data name="Trash_RestoreFailed" xml:space="preserve">
-    <value>بازگردانی ممکن نشد. آیا قیچی برنامه پیامک پیش‌فرض است؟</value>
+    <value>بازگردانی ممکن نشد. آیا قیچی لایت برنامه پیامک پیش‌فرض است؟</value>
   </data>
   <data name="Emoji_Recent" xml:space="preserve">
     <value>اخیر</value>
@@ -1864,7 +1867,7 @@
     <value>در حال انتقال پیام‌ها به هرزنامه…</value>
   </data>
   <data name="Scan_NeedDefaultApp" xml:space="preserve">
-    <value>برای جابه‌جایی پیام‌ها، قیچی را برنامه پیش‌فرض پیامک کنید.</value>
+    <value>برای جابه‌جایی پیام‌ها، قیچی لایت را برنامه پیش‌فرض پیامک کنید.</value>
   </data>
   <data name="Scan_NothingMoved" xml:space="preserve">
     <value>هیچ پیامی جابه‌جا نشد: پیام‌ها پس از بررسی تغییر کرده بودند. برای بررسی دوباره، اسکن را تکرار کنید.</value>

@@ -171,11 +171,11 @@ public partial class SpamOverlay : UserControl
 
     private async void OnReportTapped(object? sender, TappedEventArgs e)
     {
-#if !GOOGLE_PLAY
+#if SPAM_REPORTING
         var item = _item;
         await CloseAsync();
         if (item is not null)
-            await SpamReport.SubmitAsync(item.Message.Body, isSpam: false);
+            await SpamReport.SubmitAsync(item.Message.Address, item.Message.Body, isSpam: false);
 #endif
     }
 

@@ -4,4 +4,7 @@ namespace Gheychi.Core.Models;
 /// Text typed into a conversation and not sent. The address and name are kept so a conversation with no message yet
 /// (a new one) can still be listed.
 /// </summary>
-public sealed record MessageDraft(long ThreadId, string Address, string Name, int SubId, string Text, long DateMs);
+public sealed record MessageDraft(long ThreadId, string Address, string Name, int SubId, string Text, long DateMs)
+{
+    public bool UseDraftSim { get; init; }
+}

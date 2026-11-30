@@ -13,7 +13,10 @@ internal static class StartupTiming
     private const long ColdLaunchActivityLimitMs = 10_000;
 
     private static readonly StartupTrace Trace = new(
-        global::Android.OS.Process.StartUptimeMillis, global::Android.OS.SystemClock.UptimeMillis);
+        OperatingSystem.IsAndroidVersionAtLeast(24)
+            ? global::Android.OS.Process.StartUptimeMillis
+            : global::Android.OS.SystemClock.UptimeMillis(),
+        global::Android.OS.SystemClock.UptimeMillis);
 
     private static int _finished;
 

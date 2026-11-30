@@ -10,7 +10,7 @@ public sealed class SmsPartTallyTests
     {
         var tally = new SmsPartTally(1);
 
-        Assert.True(tally.Record(true));
+        Assert.True(tally.Record(0, true));
         Assert.True(tally.AllOk);
     }
 
@@ -19,10 +19,23 @@ public sealed class SmsPartTallyTests
     {
         var tally = new SmsPartTally(3);
 
-        Assert.False(tally.Record(true));
-        Assert.False(tally.Record(true));
+        Assert.False(tally.Record(0, true));
+        Assert.False(tally.Record(1, true));
         Assert.False(tally.IsComplete);
-        Assert.True(tally.Record(true));
+        Assert.True(tally.Record(2, true));
+        Assert.True(tally.AllOk);
+    }
+
+    [Fact]
+    public void DuplicateOrInvalidPartCannotCompleteTheMessage()
+    {
+        var tally = new SmsPartTally(2);
+
+        Assert.False(tally.Record(1, true));
+        Assert.False(tally.Record(1, false));
+        Assert.False(tally.Record(-1, false));
+        Assert.False(tally.Record(2, false));
+        Assert.True(tally.Record(0, true));
         Assert.True(tally.AllOk);
     }
 
@@ -35,7 +48,7 @@ public sealed class SmsPartTallyTests
         var tally = new SmsPartTally(3);
 
         for (var i = 0; i < 3; i++)
-            tally.Record(i != failingPart);
+            tally.Record(i, i != failingPart);
 
         Assert.True(tally.IsComplete);
         Assert.False(tally.AllOk);
@@ -46,6 +59,6 @@ public sealed class SmsPartTallyTests
     {
         var tally = new SmsPartTally(0);
 
-        Assert.True(tally.Record(true));
+        Assert.True(tally.Record(0, true));
     }
 }

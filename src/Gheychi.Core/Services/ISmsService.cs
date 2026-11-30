@@ -16,9 +16,10 @@ public interface ISmsService
     /// </summary>
     Task<long> QueueOutgoingAsync(string address, string text, int subId, long threadId = 0, CancellationToken cancellationToken = default);
     /// <summary>Sends the message. With a <paramref name="messageId"/> from <see cref="QueueOutgoingAsync"/> (or a failed message being retried) that row is updated in place; with 0 a row is created.</summary>
-    Task<SmsSendResult> SendSmsAsync(string address, string text, int subId, long messageId = 0, CancellationToken cancellationToken = default);
+    Task<SmsSendResult> SendSmsAsync(string address, string text, int subId, long messageId = 0,
+        CancellationToken cancellationToken = default, bool waitForRadio = true, bool requireSubscription = false);
     /// <summary>Puts a received message (e.g. one restored from spam) into the inbox. Returns its thread id, or 0 on failure.</summary>
-    Task<long> RestoreIncomingAsync(string address, string body, DateTime timestamp, int subId, bool read = true);
+    Task<long> RestoreIncomingAsync(string address, string body, DateTime timestamp, int subId, bool read = true, long sentMillis = 0);
     /// <summary>
     /// Puts quarantined messages into the inbox in one pass, without the per-message refresh
     /// <see cref="RestoreIncomingAsync"/> raises; the caller refreshes once. Returns the ids of the ones stored.
@@ -28,16 +29,16 @@ public interface ISmsService
     Task<IReadOnlyList<ReceivedSms>> GetReceivedMessagesAsync(CancellationToken cancellationToken = default);
     /// <summary>
     /// Deletes received messages for good, without a trash copy, each only while its row is still exactly as given
-    /// (read state included) and not locked. Returns the ids of the rows it deleted.
+    /// (read state included) and not locked. A caller must keep its backup if the provider outcome is uncertain.
     /// </summary>
-    Task<IReadOnlyList<long>> RemoveReceivedAsync(IReadOnlyList<ReceivedSms> messages, CancellationToken cancellationToken = default);
+    Task<SpamRemovalResult> RemoveReceivedAsync(IReadOnlyList<ReceivedSms> messages, CancellationToken cancellationToken = default);
     /// <summary>Why a failed outgoing message failed, as recorded when it did; null when nothing is known.</summary>
     string? GetFailureReason(long messageId);
     Task<bool> MarkThreadAsReadAsync(long threadId, CancellationToken cancellationToken = default);
     Task<bool> MarkThreadAsUnreadAsync(long threadId, CancellationToken cancellationToken = default);
     Task<bool> DeleteThreadsAsync(IReadOnlyList<long> threadIds, CancellationToken cancellationToken = default);
-    /// <summary>Puts messages from the trash back into the SMS store as they were. Returns how many came back.</summary>
-    Task<int> RestoreMessagesAsync(IReadOnlyList<TrashedMessage> messages);
+    /// <summary>Puts messages from the trash back into the SMS store. Returns the trash IDs confirmed restored.</summary>
+    Task<IReadOnlyList<long>> RestoreMessagesAsync(IReadOnlyList<TrashedMessage> messages);
     Task<bool> DeleteMessagesAsync(IReadOnlyList<long> messageIds, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<SimCardInfo>> GetActiveSimsAsync();
     Task<IReadOnlyDictionary<int, int>> GetSimSlotMapAsync();

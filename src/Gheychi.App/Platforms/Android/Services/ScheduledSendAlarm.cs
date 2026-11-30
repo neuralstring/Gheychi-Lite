@@ -10,7 +10,7 @@ namespace Gheychi.App.Platforms.Android.Services;
 /// <summary>The alarms behind scheduled and delayed messages: one per message, so each can be cancelled alone.</summary>
 public sealed class ScheduledSendAlarm : IScheduledSendScheduler
 {
-    public const string ActionSend = "com.evergreen.gheychiapp.SEND_SCHEDULED";
+    public const string ActionSend = "com.neuralstring.gheychilite.SEND_SCHEDULED";
     public const string ExtraId = "scheduled_id";
 
     // A delayed message is normally sent by the chat's own timer; the alarm is only the net under it, so it waits a

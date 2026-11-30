@@ -5,7 +5,7 @@ namespace Gheychi.App.Ui;
 /// <summary>Links to the project's GitHub pages (issues, privacy policy).</summary>
 internal static class HelpLink
 {
-    private const string Repository = "MahdiyarGHD/GheychiApp";
+    private const string Repository = "neuralstring/Gheychi-Lite";
     public static readonly string IssuesUrl = $"https://github.com/{Repository}/issues";
     public static readonly string PrivacyPolicyUrl = $"https://github.com/{Repository}/blob/main/PRIVACY.md";
 

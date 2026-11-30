@@ -40,8 +40,7 @@ internal static class UpdateNotifier
 
     private static PendingIntent? OpenAboutIntent(Context context)
     {
-        var intent = new Intent(context, typeof(MainActivity));
-        intent.SetFlags(ActivityFlags.NewTask | ActivityFlags.ClearTop);
+        var intent = MainActivity.CreateLaunchIntent(context);
         intent.PutExtra(NotificationIds.ExtraOpenAbout, true);
         return PendingIntent.GetActivity(context, NotificationIds.UpdateId, intent, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
     }

@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Gheychi.App.Controls;
 using Gheychi.App.Localization;
 using Gheychi.App.Platforms.Android.Notifications;
 using Gheychi.App.ViewModels;
@@ -12,6 +13,8 @@ namespace Gheychi.App.Pages;
 public partial class SpamPage : UserControl
 {
     private readonly SpamScanViewModel? _scan;
+    private SpamScanView? _scanView;
+    private SpamOverlay? _overlay;
     private bool _loaded;
     private ScrollViewer? _scroll;
     // Messages a scan just moved here, offered back until the tab is left.
@@ -19,33 +22,79 @@ public partial class SpamPage : UserControl
 
     private SpamViewModel? Vm => DataContext as SpamViewModel;
 
+    private SpamScanView ScanView
+    {
+        get
+        {
+            if (_scanView is null)
+                ScanHost.Children.Add(_scanView = new SpamScanView());
+            return _scanView;
+        }
+    }
+
+    private SpamOverlay Overlay
+    {
+        get
+        {
+            if (_overlay is null)
+                OverlayHost.Children.Add(_overlay = new SpamOverlay());
+            return _overlay;
+        }
+    }
+
     public SpamPage()
     {
         InitializeComponent();
         Focusable = true;
 
         if (IPlatformApplication.Current?.Services?.GetService(typeof(SpamViewModel)) is SpamViewModel viewModel)
-        {
             DataContext = viewModel;
-            viewModel.Items.CollectionChanged += OnItemsChanged;
-            viewModel.Changed += UpdateScanBanner;
-            _ = LoadAsync(viewModel);
-        }
 
         SpamList.TemplateApplied += (_, e) => _scroll = e.NameScope.Find<ScrollViewer>("SpamScroll");
         Ui.RowPressEffect.Attach(SpamList, SpamHost);
 
         _scan = IPlatformApplication.Current?.Services?.GetService(typeof(SpamScanViewModel)) as SpamScanViewModel;
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (Vm is { } vm)
+        {
+            vm.Items.CollectionChanged += OnItemsChanged;
+            vm.Changed += UpdateScanBanner;
+            if (!_loaded)
+                _ = LoadAsync(vm);
+        }
         if (_scan is not null)
         {
             _scan.Changed += UpdateScanBanner;
-            _scan.Applied += (scanId, moved) =>
-            {
-                _undo = (scanId, moved);
-                UpdateScanBanner();
-            };
+            _scan.Applied += OnScanApplied;
             _ = _scan.LoadPendingAsync();
         }
+        UpdateEmptyState();
+        UpdateScanBanner();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        if (Vm is { } vm)
+        {
+            vm.Items.CollectionChanged -= OnItemsChanged;
+            vm.Changed -= UpdateScanBanner;
+        }
+        if (_scan is not null)
+        {
+            _scan.Changed -= UpdateScanBanner;
+            _scan.Applied -= OnScanApplied;
+        }
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnScanApplied(long scanId, int moved)
+    {
+        _undo = (scanId, moved);
+        UpdateScanBanner();
     }
 
     /// <summary>Opens the history scan over the tab.</summary>
@@ -85,7 +134,7 @@ public partial class SpamPage : UserControl
     /// <summary>True when it consumed the back press.</summary>
     public bool HandleBack()
     {
-        if (Overlay.HandleBack() || ScanView.HandleBack())
+        if (_overlay?.HandleBack() == true || _scanView?.HandleBack() == true)
             return true;
 
         if (!SearchBar.IsVisible)
@@ -224,11 +273,17 @@ public partial class SpamPage : UserControl
 
     private async void OnClearAllTapped(object? sender, TappedEventArgs e)
     {
+        if (Vm is { } vm)
+            await ConfirmClearAllAsync(vm);
+    }
+
+    private async Task ConfirmClearAllAsync(SpamViewModel vm)
+    {
         try
         {
             var loc = LocalizationManager.Instance;
-            if (Vm is not null && await Overlay.ConfirmAsync(loc["Spam_ClearAllTitle"], loc["Spam_ClearAllMessage"], loc["Spam_ClearAll"]))
-                await Vm.ClearAllAsync();
+            if (await Overlay.ConfirmAsync(loc["Spam_ClearAllTitle"], loc["Spam_ClearAllMessage"], loc["Spam_ClearAll"]))
+                await vm.ClearAllAsync();
         }
         catch (Exception ex)
         {

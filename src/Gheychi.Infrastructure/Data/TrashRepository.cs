@@ -16,7 +16,7 @@ public sealed class TrashRepository : ITrashRepository
         if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
             Directory.CreateDirectory(dir);
 
-        _db = new SQLiteAsyncConnection(databasePath, SQLiteOpenFlags.ReadWrite | SQLiteOpenFlags.Create | SQLiteOpenFlags.FullMutex);
+        _db = LocalDatabase.Connect(databasePath);
     }
 
     private async Task EnsureInitializedAsync()
@@ -48,15 +48,30 @@ public sealed class TrashRepository : ITrashRepository
         {
             await EnsureInitializedAsync();
             // One transaction: a conversation of hundreds of messages is kept whole or not at all.
-            await _db.InsertAllAsync(messages.Select(m => new TrashMessageEntity
+            await _db.RunInTransactionAsync(db =>
             {
-                Address = m.Address,
-                Body = m.Body,
-                DateMs = m.DateMs,
-                Type = m.Type,
-                SubId = m.SubId,
-                TrashedAtMs = m.TrashedAtMs
-            }), runInTransaction: true);
+                foreach (var message in messages)
+                {
+                    // A process interrupted after backing up but before deleting may retry the same SMS.
+                    if (message.SourceId > 0 && db.ExecuteScalar<int>(
+                            "SELECT COUNT(*) FROM TrashMessage WHERE SourceId = ? AND Address = ? AND DateMs = ? AND Body = ?",
+                            message.SourceId, message.Address, message.DateMs, message.Body) != 0)
+                        continue;
+
+                    db.Insert(new TrashMessageEntity
+                    {
+                        Address = message.Address,
+                        Body = message.Body,
+                        DateMs = message.DateMs,
+                        SentMillis = message.SentMillis,
+                        Type = message.Type,
+                        SubId = message.SubId,
+                        TrashedAtMs = message.TrashedAtMs,
+                        SourceId = message.SourceId,
+                        WasUnread = message.WasUnread
+                    });
+                }
+            });
             return true;
         }
         catch (Exception ex)
@@ -72,7 +87,8 @@ public sealed class TrashRepository : ITrashRepository
         {
             await EnsureInitializedAsync();
             var entities = await _db.Table<TrashMessageEntity>().OrderByDescending(x => x.TrashedAtMs).ToListAsync();
-            return entities.Select(e => new TrashedMessage(e.Id, e.Address, e.Body, e.DateMs, e.Type, e.SubId, e.TrashedAtMs)).ToList();
+            return entities.Select(e => new TrashedMessage(e.Id, e.Address, e.Body, e.DateMs, e.Type,
+                e.SubId, e.TrashedAtMs, e.SentMillis, e.SourceId, e.WasUnread)).ToList();
         }
         catch (Exception ex)
         {

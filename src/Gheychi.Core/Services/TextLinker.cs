@@ -52,8 +52,12 @@ public static partial class TextLinker
     private static partial Regex NumberRegex();
 
     /// <returns>The links in order of appearance, or null when there are none (nearly every message).</returns>
-    public static LinkSpan[]? Find(string? text)
+    public static LinkSpan[]? Find(string? text) => Find(text, out _);
+
+    /// <summary>Finds the links and the best one-time code in the same pass.</summary>
+    public static LinkSpan[]? Find(string? text, out OtpCode? code)
     {
+        code = null;
         if (string.IsNullOrEmpty(text) || !MayContainLink(text))
             return null;
 
@@ -73,7 +77,7 @@ public static partial class TextLinker
 
         FindUssd(ref found, text);
         FindPhones(ref found, DateMask.Apply(text));
-        FindCodes(ref found, text);
+        code = FindCodes(ref found, text);
         FindNumbers(ref found, text);
 
         if (found is null)
@@ -92,8 +96,13 @@ public static partial class TextLinker
         if (string.IsNullOrEmpty(text))
             return null;
 
-        links ??= Find(text);
-        if (links is null || !Array.Exists(links, static span => span.Kind == LinkKind.Code))
+        if (links is null)
+        {
+            Find(text, out var code);
+            return code;
+        }
+
+        if (!Array.Exists(links, static span => span.Kind == LinkKind.Code))
             return null;
 
         return OtpDetector.Find(text, (start, length) =>
@@ -109,8 +118,8 @@ public static partial class TextLinker
     }
 
     /// <summary>
-    /// What a tap on the link opens: a web address with its scheme, a number or code as Latin digits (with a leading
-    /// "+" if it had one), or a USSD code with its stars and hashes.
+    /// What a tap on the link opens or copies: a web address with its scheme, a number with its leading "+",
+    /// a USSD code with its stars and hashes, or a one-time code with letters and Latin digits.
     /// </summary>
     public static string Target(string text, LinkSpan span)
     {
@@ -124,7 +133,7 @@ public static partial class TextLinker
         {
             if (char.IsDigit(c))
                 target[length++] = (char)('0' + (int)char.GetNumericValue(c));
-            else if (c == '*' || c == '#' || (c == '+' && length == 0))
+            else if (span.Kind == LinkKind.Code ? char.IsLetter(c) : c == '*' || c == '#' || (c == '+' && length == 0))
                 target[length++] = c;
         }
 
@@ -266,12 +275,19 @@ public static partial class TextLinker
         }
     }
 
-    private static void FindCodes(ref List<LinkSpan>? found, string text)
+    private static OtpCode? FindCodes(ref List<LinkSpan>? found, string text)
     {
         // The detector gets the spans taken already, so that a code is never read out of a phone number or a link.
         var taken = found;
+        OtpCode? best = null;
         foreach (var code in OtpDetector.FindAll(text, (start, length) => Overlaps(taken, start, length)))
+        {
             (found ??= []).Add(new LinkSpan(code.Start, code.Length, LinkKind.Code));
+            if (best is null || code.Score > best.Value.Score)
+                best = code;
+        }
+
+        return best;
     }
 
     private static void FindNumbers(ref List<LinkSpan>? found, string text)

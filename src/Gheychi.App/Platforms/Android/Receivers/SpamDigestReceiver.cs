@@ -6,7 +6,7 @@ using Gheychi.App.Platforms.Android.Services;
 namespace Gheychi.App.Platforms.Android.Receivers;
 
 /// <summary>The daily spam summary's alarm. Not exported: only this app's own alarm may run it.</summary>
-[BroadcastReceiver(Name = "com.evergreen.gheychiapp.SpamDigestReceiver", Exported = false)]
+[BroadcastReceiver(Name = "com.neuralstring.gheychilite.SpamDigestReceiver", Exported = false)]
 public class SpamDigestReceiver : BroadcastReceiver
 {
     public override void OnReceive(Context? context, Intent? intent)
@@ -22,6 +22,10 @@ public class SpamDigestReceiver : BroadcastReceiver
             {
                 await SpamDigestNotifier.RunAsync(appContext);
             }
+            catch (Exception ex)
+            {
+                global::Android.Util.Log.Warn("Gheychi.Sms", $"Spam digest failed: {ex.GetType().Name}");
+            }
             finally
             {
                 pending?.Finish();
@@ -31,7 +35,7 @@ public class SpamDigestReceiver : BroadcastReceiver
 }
 
 /// <summary>Alarms are lost on reboot and set in absolute time, so they are set again after a boot or a clock change.</summary>
-[BroadcastReceiver(Name = "com.evergreen.gheychiapp.SpamDigestRescheduleReceiver", Exported = true)]
+[BroadcastReceiver(Name = "com.neuralstring.gheychilite.SpamDigestRescheduleReceiver", Exported = false)]
 [IntentFilter([
     Intent.ActionBootCompleted,
     Intent.ActionMyPackageReplaced,
@@ -41,11 +45,27 @@ public class SpamDigestRescheduleReceiver : BroadcastReceiver
 {
     public override void OnReceive(Context? context, Intent? intent)
     {
-        if (context is null)
+        if (context is null || intent?.Action is not (Intent.ActionBootCompleted or Intent.ActionMyPackageReplaced
+                or Intent.ActionTimeChanged or Intent.ActionTimezoneChanged))
             return;
 
-        SpamDigestNotifier.Schedule(context.ApplicationContext ?? context);
-        // Scheduled messages share this trigger: their alarms are lost the same way.
-        ScheduledSendAlarm.RescheduleAll(context.ApplicationContext ?? context);
+        var pending = GoAsync();
+        var appContext = context.ApplicationContext ?? context;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                SpamDigestNotifier.Schedule(appContext);
+                ScheduledSendAlarm.RescheduleAll(appContext);
+            }
+            catch (Exception ex)
+            {
+                global::Android.Util.Log.Warn("Gheychi.Sms", $"Alarm rescheduling failed: {ex.GetType().Name}");
+            }
+            finally
+            {
+                pending?.Finish();
+            }
+        });
     }
 }

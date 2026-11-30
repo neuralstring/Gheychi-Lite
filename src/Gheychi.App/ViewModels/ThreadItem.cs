@@ -25,6 +25,17 @@ public sealed class ThreadItem : INotifyPropertyChanged
 
     public static IBrush IconTintColor => IconTintBrush;
 
+    public ThreadItem()
+    {
+    }
+
+    // The folder bar is refreshed once the completed inbox is applied.
+    public ThreadItem(int unreadCount)
+    {
+        _count = unreadCount;
+        _isUnread = unreadCount > 0;
+    }
+
     public long ThreadId { get; init; }
     public int SubId { get; init; }
     public required string Name { get; init; }
