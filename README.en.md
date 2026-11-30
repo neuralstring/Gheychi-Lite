@@ -2,6 +2,13 @@
 
 [فارسی](README.md) · [Download](https://github.com/neuralstring/Gheychi-Lite/releases/latest) · [Privacy](PRIVACY.md)
 
+<a href="https://0rwx.com/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://0rwx.com/static/AI-W-dark.svg">
+    <img src="https://0rwx.com/static/AI-W-light.svg" alt="AI:W" width="64" height="64">
+  </picture>
+</a>
+
 Gheychi Lite is an open-source SMS app for **Android 6.0 and newer**, based on Gheychi. On an older phone we tested, the original app took several seconds just to show the inbox. We wanted to keep using that phone and get to a text or sign-in code without the wait.
 
 We rebuilt the inbox and the screens you use every day with Android's built-in controls. You can open a conversation, search, write a message, or check **Spam** in the lightweight interface. Tap **Full UI** when you need to schedule a text or change the spam settings.
