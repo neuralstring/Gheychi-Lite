@@ -4,12 +4,7 @@
 
 [English](README.en.md) · [دانلود](https://github.com/neuralstring/Gheychi-Lite/releases/latest) · [حریم خصوصی](PRIVACY.fa.md)
 
-<a href="https://0rwx.com/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://0rwx.com/static/AI-W-dark.svg">
-    <img src="https://0rwx.com/static/AI-W-light.svg" alt="AI:W" width="64" height="64">
-  </picture>
-</a>
+[![AI:W WRITE](https://img.shields.io/badge/AI-WRITE-grey?style=flat&logoSize=auto&labelColor=13171f)](https://0rwx.com)
 
 قیچی لایت یک برنامهٔ پیامک متن‌باز بر پایهٔ قیچی است و روی **اندروید ۶ و بالاتر** کار می‌کند. وقتی نسخهٔ اصلی را روی یک گوشی قدیمی امتحان کردیم، چند ثانیه طول می‌کشید تا پیام‌ها روی صفحه بیایند. می‌خواستیم همان گوشی را برای پیامک نگه داریم و برای خواندن یک پیام یا پیدا کردن کد ورود معطل نشویم.
 
